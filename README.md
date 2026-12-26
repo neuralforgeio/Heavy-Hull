@@ -9,7 +9,7 @@
 
 **Heavy Hull (Container Voyage)** adalah game simulasi kapal kontainer 3D realistis berbasis web dengan **React Three Fiber**, **Three.js**, **TypeScript**, **Vite**, dan **Zustand**. Game ini mensimulasikan fisika maritim berat (arus laut, angin samping, efek perairan dangkal, kemudi SOLAS, dan *Bow/Stern Thruster* Hukum III Newton) yang berlaku **identik bagi kapal pemain maupun kapal AI**.
 
-> **Live Preview:** https://heavy-hull-5hov54jq1-dearly-febriano-irwansyahs-projects.vercel.app
+> **Live Preview:** https://heavy-hull.vercel.app
 
 ---
 
