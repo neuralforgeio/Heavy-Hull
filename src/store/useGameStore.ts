@@ -113,6 +113,8 @@ interface GameState {
   audioSettings: AudioSettings;
   steeringAutoCenter: boolean;
   aiOrder: AiOrder;
+  incomingCall: { id: number; reason: 'random_pass' | 'random_overtake' | 'random_greet' | 'sudden_stop'; text: string } | null;
+  aiCloseEscort: boolean;
 
   telemetry: ShipTelemetry;
   aiShip: AiShipTelemetry;
@@ -126,6 +128,7 @@ interface GameState {
   thrusterSync: boolean;
   hornCount: number;
   hornActive: boolean;
+  hornHolding: boolean;
   resetCount: number;
 
   setScreen: (screen: AppScreen) => void;
@@ -139,6 +142,8 @@ interface GameState {
   updateAudioSettings: (patch: Partial<AudioSettings>) => void;
   setSteeringAutoCenter: (enabled: boolean) => void;
   setAiOrder: (order: AiOrder) => void;
+  setIncomingCall: (call: GameState['incomingCall']) => void;
+  setAiCloseEscort: (active: boolean) => void;
 
   setTelemetry: (telemetry: ShipTelemetry) => void;
   setAiShip: (aiShip: AiShipTelemetry) => void;
@@ -157,6 +162,7 @@ interface GameState {
   nudgeSternThrust: (delta: number) => void;
   triggerHorn: () => void;
   setHornActive: (active: boolean) => void;
+  setHornHolding: (holding: boolean) => void;
   triggerReset: () => void;
 }
 
@@ -181,6 +187,8 @@ export const useGameStore = create<GameState>((set) => ({
   audioSettings: initialAudio,
   steeringAutoCenter: false, // realistis default: hold-position helm order
   aiOrder: 'patrol',
+  incomingCall: null,
+  aiCloseEscort: false,
 
   telemetry: {
     speedUnits: 0,
@@ -272,6 +280,7 @@ export const useGameStore = create<GameState>((set) => ({
   thrusterSync: false,
   hornCount: 0,
   hornActive: false,
+  hornHolding: false,
   resetCount: 0,
 
   setScreen: (screen) => set({ screen }),
@@ -316,6 +325,8 @@ export const useGameStore = create<GameState>((set) => ({
     }),
   setSteeringAutoCenter: (steeringAutoCenter) => set({ steeringAutoCenter }),
   setAiOrder: (aiOrder) => set({ aiOrder }),
+  setIncomingCall: (incomingCall) => set({ incomingCall }),
+  setAiCloseEscort: (aiCloseEscort) => set({ aiCloseEscort }),
 
   setTelemetry: (telemetry) => set({ telemetry }),
   setAiShip: (aiShip) => set({ aiShip }),
@@ -360,6 +371,7 @@ export const useGameStore = create<GameState>((set) => ({
     }),
   triggerHorn: () => set((state) => ({ hornCount: state.hornCount + 1 })),
   setHornActive: (hornActive) => set({ hornActive }),
+  setHornHolding: (hornHolding) => set({ hornHolding, hornActive: hornHolding }),
   triggerReset: () =>
     set((state) => ({
       resetCount: state.resetCount + 1,

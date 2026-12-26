@@ -58,8 +58,9 @@ export function HudOverlay() {
   const tutorialOpen = useGameStore((s) => s.tutorialOpen);
   const setTutorialOpen = useGameStore((s) => s.setTutorialOpen);
   const radioOpen = useGameStore((s) => s.radioOpen);
+  const incomingCall = useGameStore((s) => s.incomingCall);
   const setRadioOpen = useGameStore((s) => s.setRadioOpen);
-  const triggerHorn = useGameStore((s) => s.triggerHorn);
+  const setHornHolding = useGameStore((s) => s.setHornHolding);
   const hornActive = useGameStore((s) => s.hornActive);
   const triggerReset = useGameStore((s) => s.triggerReset);
   const playerDamage = useGameStore((s) => s.telemetry.hullDamagePct);
@@ -140,6 +141,7 @@ export function HudOverlay() {
             >
               <HandyTalkieIcon />
               <span>HT</span>
+              {incomingCall && !radioOpen && <span className="ht-badge-dot" aria-label="Panggilan masuk" />}
             </button>
 
             <button
@@ -201,9 +203,15 @@ export function HudOverlay() {
               <button
                 type="button"
                 className={`horn-icon-btn ${hornActive ? 'is-ringing' : ''}`}
-                onClick={triggerHorn}
-                title="Klakson Kapal (H)"
-                aria-label="Bunyikan klakson kapal"
+                onPointerDown={(e) => {
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  setHornHolding(true);
+                }}
+                onPointerUp={() => setHornHolding(false)}
+                onPointerCancel={() => setHornHolding(false)}
+                onPointerLeave={() => setHornHolding(false)}
+                title="Tahan untuk Klakson Kapal (H)"
+                aria-label="Tahan untuk membunyikan klakson kapal"
               >
                 <svg viewBox="0 0 64 44" className="horn-svg" aria-hidden="true">
                   <g fill="none" stroke="currentColor" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round">

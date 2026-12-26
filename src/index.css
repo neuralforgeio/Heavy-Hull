@@ -2808,3 +2808,168 @@ body,
     font-size: 12px;
   }
 }
+
+/* =====================================================================
+ * Radio HT Directory (CH 16 -> CH 06), Voice Toggle, Drag/Scale & Slim Scrollbar
+ * ===================================================================== */
+
+.radio-head.is-draggable {
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.radio-head.is-draggable:active {
+  cursor: grabbing;
+}
+
+.radio-head-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.radio-voice-btn,
+.radio-scale-btn {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  border: 1px solid rgba(148, 163, 184, 0.34);
+  background: rgba(30, 41, 59, 0.78);
+  color: #e2e8f0;
+  font-size: 12px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+}
+
+.radio-voice-btn.is-on {
+  border-color: rgba(74, 222, 128, 0.55);
+  background: rgba(34, 197, 94, 0.2);
+}
+
+.radio-voice-btn:hover,
+.radio-scale-btn:hover {
+  background: rgba(51, 65, 85, 0.92);
+}
+
+.radio-directory {
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.radio-dir-title {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: #7dd3fc;
+}
+
+.radio-vessel-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  background: rgba(15, 23, 42, 0.75);
+  color: #f8fafc;
+  text-align: left;
+  cursor: pointer;
+}
+
+.radio-vessel-card strong {
+  display: block;
+  font-size: 12px;
+}
+
+.radio-vessel-card span {
+  display: block;
+  font-size: 10px;
+  color: #94a3b8;
+}
+
+.radio-vessel-card.is-online:hover {
+  border-color: #38bdf8;
+  background: rgba(14, 116, 144, 0.32);
+}
+
+.radio-vessel-card.is-disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
+}
+
+.radio-call-pill {
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 800;
+  background: rgba(34, 197, 94, 0.22);
+  border: 1px solid rgba(74, 222, 128, 0.55);
+  color: #4ade80 !important;
+}
+
+.radio-vessel-card.is-disabled .radio-call-pill {
+  background: rgba(30, 41, 59, 0.65);
+  border-color: rgba(148, 163, 184, 0.3);
+  color: #64748b !important;
+}
+
+.radio-chip.is-back {
+  border-color: rgba(148, 163, 184, 0.45);
+  background: rgba(30, 41, 59, 0.75);
+  color: #e2e8f0;
+}
+
+/* Slim dark scrollbar untuk Radio HT & Calc */
+.radio-body,
+.calc-sheet {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(100, 116, 139, 0.6) rgba(15, 23, 42, 0.4);
+}
+
+.radio-body::-webkit-scrollbar,
+.calc-sheet::-webkit-scrollbar {
+  width: 6px;
+}
+
+.radio-body::-webkit-scrollbar-track,
+.calc-sheet::-webkit-scrollbar-track {
+  background: rgba(15, 23, 42, 0.4);
+}
+
+.radio-body::-webkit-scrollbar-thumb,
+.calc-sheet::-webkit-scrollbar-thumb {
+  background: rgba(100, 116, 139, 0.6);
+  border-radius: 999px;
+}
+
+.hud-ht-btn {
+  position: relative;
+}
+
+.ht-badge-dot {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  width: 11px;
+  height: 11px;
+  border-radius: 999px;
+  background: #ef4444;
+  border: 2px solid #f8fafc;
+  box-shadow: 0 0 8px rgba(239, 68, 68, 0.9);
+  animation: htPulse 1s ease-in-out infinite;
+}
+
+@keyframes htPulse {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(1.28); opacity: 0.72; }
+}

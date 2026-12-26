@@ -113,6 +113,10 @@ export function AiCarrierShip({ playerShipRef }: AiCarrierShipProps) {
     lastMarkCount: 0,
     hornTimer: 0,
     hornOn: false,
+    randomCallTimer: 48 + Math.random() * 42,
+    stopCheckCooldown: 0,
+    playerWasFast: false,
+    closeGapOffset: 15.5, // ~10–20m celah lambung aman (halfBeam p + ai + 3..5u)
   });
 
   // Sinkronkan posisi spawn awal AI-USS ke physics bridge SEBELUM frame pertama agar tidak pernah tabrakan di (0,0)
@@ -280,15 +284,61 @@ export function AiCarrierShip({ playerShipRef }: AiCarrierShipProps) {
     const pPortX = Math.cos(pHead);
     const pPortZ = -Math.sin(pHead);
 
+    const playerKnots = Math.abs(shipPhysicsBridge.player.speed) * 1.35;
+    const isEscorting = aiOrder === 'escort_port' || aiOrder === 'escort_starboard' || aiOrder === 'escort_ahead';
+    if (playerKnots >= 4.2) a.playerWasFast = true;
+    a.stopCheckCooldown = Math.max(0, a.stopCheckCooldown - dt);
+
+    const playerSuddenStop = isEscorting && a.playerWasFast && playerKnots < 1.8;
+    const sideDist = playerSuddenStop ? a.closeGapOffset : 88;
+    if (playerSuddenStop && a.stopCheckCooldown <= 0) {
+      a.playerWasFast = false;
+      a.stopCheckCooldown = 36;
+      a.closeGapOffset = 14.8 + Math.random() * 2.8; // 10–20m celah aman antar lambung
+      useGameStore.getState().setAiCloseEscort(true);
+      useGameStore.getState().setIncomingCall({
+        id: Date.now(),
+        reason: 'sudden_stop',
+        text: 'Container Voyage, di sini AI-USS. Kami melihat Anda berhenti mendadak, kami merapat untuk memantau. Apakah semua aman? Ganti.',
+      });
+    } else if (playerKnots >= 3.2 && useGameStore.getState().aiCloseEscort) {
+      useGameStore.getState().setAiCloseEscort(false);
+    }
+
     if (aiOrder === 'escort_port') {
-      a.waypointX = px + pPortX * 88 + pFwdX * 26;
-      a.waypointZ = pz + pPortZ * 88 + pFwdZ * 26;
+      a.waypointX = px + pPortX * sideDist + pFwdX * (playerSuddenStop ? 4 : 26);
+      a.waypointZ = pz + pPortZ * sideDist + pFwdZ * (playerSuddenStop ? 4 : 26);
     } else if (aiOrder === 'escort_starboard') {
-      a.waypointX = px - pPortX * 88 + pFwdX * 26;
-      a.waypointZ = pz - pPortZ * 88 + pFwdZ * 26;
+      a.waypointX = px - pPortX * sideDist + pFwdX * (playerSuddenStop ? 4 : 26);
+      a.waypointZ = pz - pPortZ * sideDist + pFwdZ * (playerSuddenStop ? 4 : 26);
     } else if (aiOrder === 'escort_ahead') {
-      a.waypointX = px + pFwdX * 125;
-      a.waypointZ = pz + pFwdZ * 125;
+      a.waypointX = px + pFwdX * (playerSuddenStop ? 68 : 125);
+      a.waypointZ = pz + pFwdZ * (playerSuddenStop ? 68 : 125);
+    }
+
+    // Panggilan radio acak yang jarang (bila sedang bermain & tidak spam)
+    const gs = useGameStore.getState();
+    if (gs.screen === 'playing' && !gs.radioOpen && !gs.incomingCall && !b.sinking) {
+      a.randomCallTimer -= dt;
+      if (a.randomCallTimer <= 0) {
+        a.randomCallTimer = 58 + Math.random() * 52; // jarang & tidak terus-terusan
+        const picks: Array<{ reason: 'random_pass' | 'random_overtake' | 'random_greet'; text: string }> = [
+          {
+            reason: 'random_pass',
+            text: 'Container Voyage, di sini AI-USS di kanal 16. Mohon konfirmasi rencana papasan lambung kiri ketemu lambung kiri. Ganti.',
+          },
+          {
+            reason: 'random_overtake',
+            text: 'Container Voyage, di sini AI-USS. Meminta izin menyalip dari sisi kanan kapal Anda dengan jarak aman. Ganti.',
+          },
+          {
+            reason: 'random_greet',
+            text: 'Container Voyage, di sini AI-USS. Sekadar memeriksa kabar pelayaran Anda, bagaimana kondisi mesin dan cuaca di anjungan? Ganti.',
+          },
+        ];
+        const chosen = picks[Math.floor(Math.random() * picks.length)];
+        gs.setIncomingCall({ id: Date.now(), reason: chosen.reason, text: chosen.text });
+      }
     } else if (aiOrder === 'keep_clear') {
       const awayX = a.x - px;
       const awayZ = a.z - pz;
@@ -435,27 +485,37 @@ export function AiCarrierShip({ playerShipRef }: AiCarrierShipProps) {
       alphaAttr.needsUpdate = true;
     }
 
-    // 5b. Klakson peringatan otomatis AI-USS (bunyi berulang acak saat dekat / hendak menabrak, berhenti saat jauh)
+    // 5b. Klakson peringatan AI-USS (anti-spam: HANYA berbunyi bila hampir tabrakan ~<20m antar lambung)
     const aiCamDist = state.camera.position.distanceTo(ship.position);
     shipPhysicsBridge.aiHornDistance = aiCamDist;
-    const shouldWarn = distToPlayer < 120 || (a.avoiding && distToPlayer < 155);
-    const isFarClear = distToPlayer > 145 && !a.avoiding;
-    if (isFarClear) {
+    const dangerDist = 62; // ~20m celah aman antar lambung
+    const clearDist = 72;
+    const closingVel =
+      ((shipPhysicsBridge.player.vx - Math.sin(a.heading) * a.speed) * (a.x - px) +
+        (shipPhysicsBridge.player.vz - Math.cos(a.heading) * a.speed) * (a.z - pz)) /
+      Math.max(1, distToPlayer);
+    const isImminent = distToPlayer < dangerDist && closingVel > 0.3;
+
+    if (distToPlayer > clearDist) {
       a.hornOn = false;
-      a.hornTimer = 0;
+      a.hornTimer = Math.max(0, a.hornTimer - dt);
       shipPhysicsBridge.aiHornActive = false;
-    } else if (shouldWarn || a.hornOn) {
+    } else if (a.hornOn) {
       a.hornTimer -= dt;
       if (a.hornTimer <= 0) {
-        if (!a.hornOn) {
-          a.hornOn = true;
-          a.hornTimer = 2.0 + Math.random() * 2.6; // durasi bunyi horn acak 2.0–4.6 dtk
-        } else {
-          a.hornOn = false;
-          a.hornTimer = 0.7 + Math.random() * 1.4; // jeda singkat lalu bunyi lagi selama masih dekat
-        }
+        a.hornOn = false;
+        a.hornTimer = 11.5; // cooldown agar tidak spam saat mengawal berdekatan
       }
       shipPhysicsBridge.aiHornActive = a.hornOn;
+    } else {
+      a.hornTimer = Math.max(0, a.hornTimer - dt);
+      if (isImminent && a.hornTimer <= 0) {
+        a.hornOn = true;
+        a.hornTimer = 2.6;
+        shipPhysicsBridge.aiHornActive = true;
+      } else {
+        shipPhysicsBridge.aiHornActive = false;
+      }
     }
 
     // 6. Telemetri AI-USS ke radar

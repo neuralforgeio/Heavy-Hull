@@ -269,25 +269,8 @@ export function useShipAudio() {
   useEffect(() => {
     if (hornCount === 0 || hornCount === lastHornRef.current) return;
     lastHornRef.current = hornCount;
-
-    const fireHorn = async () => {
-      const nodes = await ensureAudioReady();
-      if (!nodes) return;
-
-      const dist = useGameStore.getState().cameraDistance;
-      nodes.hornGain.gain.setTargetAtTime(computeHornGain(dist), nodes.ctx.currentTime, 0.04);
-
-      setHornActive(true);
-      if (nodes.hasHornFile && nodes.hornEl) {
-        nodes.hornEl.currentTime = 0;
-        nodes.hornEl.onended = () => setHornActive(false);
-        void nodes.hornEl.play().catch(() => setHornActive(false));
-      } else {
-        playSynthFoghorn(nodes.ctx, nodes.hornGain, () => setHornActive(false));
-      }
-    };
-
-    void fireHorn();
+    useGameStore.getState().setHornHolding(true);
+    window.setTimeout(() => useGameStore.getState().setHornHolding(false), 2600);
   }, [hornCount, setHornActive]);
 
   // Modulasi volume mesin, ombak, dan klakson (jarak kamera) secara real-time
@@ -309,9 +292,24 @@ export function useShipAudio() {
           ratio * (AUDIO_CONFIG.engineMaxVolume - AUDIO_CONFIG.engineBaseVolume)) * aud.engine;
       nodes.engineGain.gain.setTargetAtTime(targetEngineVol, now, 0.12);
 
-      // Update volume klakson secara live bila pengguna zoom in/out atau ubah slider audio
-      const targetHornVol = computeHornGain(state.cameraDistance) * aud.horn * aud.master;
-      nodes.hornGain.gain.setTargetAtTime(targetHornVol, now, 0.08);
+      // Klakson pemain: tahan tombol / H => berbunyi terus (loop ketat 0–3 detik tanpa jeda hening detik 4–5)
+      const isPlayerHorn = state.hornHolding;
+      const targetHornVol = isPlayerHorn ? computeHornGain(state.cameraDistance) * aud.horn * aud.master : 0;
+      nodes.hornGain.gain.setTargetAtTime(targetHornVol, now, isPlayerHorn ? 0.04 : 0.09);
+      if (nodes.hasHornFile && nodes.hornEl) {
+        if (isPlayerHorn) {
+          if (nodes.hornEl.currentTime >= 2.92) {
+            nodes.hornEl.currentTime = 0.05;
+          }
+          if (nodes.hornEl.paused) {
+            nodes.hornEl.currentTime = 0.02;
+            void nodes.hornEl.play().catch(() => {});
+          }
+        } else if (!nodes.hornEl.paused) {
+          nodes.hornEl.pause();
+          nodes.hornEl.currentTime = 0;
+        }
+      }
 
       // Klakson peringatan otomatis AI-USS (bunyi saat dekat/mendekat, berhenti saat sudah jauh)
       const aiActive = shipPhysicsBridge.aiHornActive;
@@ -319,10 +317,15 @@ export function useShipAudio() {
       const aiVol = aiActive ? computeHornGain(aiDist) * 0.92 * aud.horn * aud.master : 0;
       nodes.aiHornGain.gain.setTargetAtTime(aiVol, now, aiActive ? 0.08 : 0.16);
       if (nodes.hasHornFile && nodes.aiHornEl) {
-        if (aiActive && nodes.aiHornEl.paused) {
-          nodes.aiHornEl.currentTime = 0;
-          void nodes.aiHornEl.play().catch(() => {});
-        } else if (!aiActive && !nodes.aiHornEl.paused) {
+        if (aiActive) {
+          if (nodes.aiHornEl.currentTime >= 2.92) {
+            nodes.aiHornEl.currentTime = 0.05;
+          }
+          if (nodes.aiHornEl.paused) {
+            nodes.aiHornEl.currentTime = 0.02;
+            void nodes.aiHornEl.play().catch(() => {});
+          }
+        } else if (!nodes.aiHornEl.paused) {
           nodes.aiHornEl.pause();
           nodes.aiHornEl.currentTime = 0;
         }

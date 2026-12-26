@@ -63,8 +63,8 @@ export function useShipControls() {
           }
           break;
         case 'KeyH':
-          if (isDown && !repeat) {
-            useGameStore.getState().triggerHorn();
+          if (!repeat) {
+            useGameStore.getState().setHornHolding(isDown);
           }
           break;
         default:
@@ -96,6 +96,7 @@ export function useShipControls() {
       k.bowRight = false;
       k.sternLeft = false;
       k.sternRight = false;
+      useGameStore.getState().setHornHolding(false);
     };
 
     window.addEventListener('keydown', onKeyDown);
