@@ -12,6 +12,7 @@ export interface InputState {
 export type AppScreen = 'menu' | 'playing';
 export type HudTemplate = 'pc' | 'mobile' | 'tablet';
 export type HudPanelId = 'radar' | 'instrument' | 'wheel' | 'thruster' | 'throttle';
+export type OceanQuality = 'standar' | 'ultra';
 export type AiOrder = 'patrol' | 'escort_port' | 'escort_starboard' | 'escort_ahead' | 'keep_clear';
 
 export interface HudPanelTransform {
@@ -145,4 +146,18 @@ export interface AiShipTelemetry {
   sternActualThrust: number;
   hullDamagePct: number;
   sinking: boolean;
+}
+
+export interface TrafficShipTelemetry {
+  id: string;
+  name: string;
+  htNumber: string;
+  posX: number;
+  posZ: number;
+  headingDeg: number;
+  speedKnots: number;
+  distanceMeters: number;
+  bearingDeg: number;
+  color: string;
+  avoiding: boolean;
 }

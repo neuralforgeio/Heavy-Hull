@@ -1,11 +1,10 @@
 /**
- * Engine Suara Radio VHF / Handy Talkie Bahasa Indonesia Natural.
- * - Mendukung server lokal opsional `scripts/tts_server.py` (Microsoft Edge Neural `id-ID-ArdiNeural`).
- * - Di browser (termasuk Vercel), otomatis memilih suara BAHASA INDONESIA terbaik yang tersedia:
- *   Microsoft Natural/Neural `id-ID` > `Google Bahasa Indonesia` (`id-ID`) > Apple `Damayanti` > `id-ID` lain > `ms-MY`.
- *   (TIDAK lagi memblokir suara Google Bahasa Indonesia sehingga pelafalan tidak kaku seperti aksen Inggris!)
- * - Menyediakan sinkronisasi kata-per-kata ke UI (`onTextProgress`) dan Promise yang BARU selesai
- *   setelah audio benar-benar habis dibaca (anti memotong pembicaraan!).
+ * Sistem suara Radio HT VHF (Bahasa Indonesia laki-laki natural + sinkronisasi teks):
+ * - Jika server Neural TTS lokal (`scripts/tts_server.py` di localhost:5055) aktif,
+ *   suara Microsoft Edge Neural `id-ID-ArdiNeural` (laki-laki Indonesia asli!) diputar lewat filter VHF.
+ * - Fallback otomatis ke Web Speech API dengan prioritas suara Bahasa Indonesia LAKI-LAKI terbaik.
+ * - Jika perangkat (mis. Android Chrome) hanya punya 1 suara wanita `Google Bahasa Indonesia`,
+ *   `resolveMaleVoicePitch()` menurunkan pitch secara natural (0.77–0.84) agar berkarakter laki-laki.
  */
 
 import {
@@ -14,6 +13,7 @@ import {
   formatHeadingDigitsId,
   isIndonesianVoice,
   pickBestIndonesianVoices,
+  resolveMaleVoicePitch,
   scoreIndonesianVoice,
   sliceTextAtProgress,
   sliceTextFromSpokenBoundary,
@@ -155,11 +155,9 @@ async function tryEdgeTtsServer(
   onTextProgress?: (visible: string) => void,
   signal?: { cancelled: boolean }
 ): Promise<boolean> {
-  // Cek ulang server lokal hanya jika belum gagal dalam 60 detik terakhir
   const now = Date.now();
   if (serverAvailable === false && now - serverLastCheckMs < 60_000) return false;
-  // Di domain non-localhost (seperti Vercel), jangan mencoba fetch localhost:5055 agar tidak spam error console
-  if (typeof window !== 'undefined' && !/^(localhost|127\.0\.0\.1)$/i.test(window.location.hostname)) {
+  if (typeof window !== 'undefined' && (!/^(localhost|127\.0\.0\.1)$/i.test(window.location.hostname) || new URLSearchParams(window.location.search).get('localtts') !== '1')) {
     serverAvailable = false;
     serverLastCheckMs = now;
     return false;
@@ -226,7 +224,6 @@ async function tryEdgeTtsServer(
         resolve();
       };
       activeCancelResolve = () => finish(false);
-
       const tick = () => {
         if (finished || signal?.cancelled) return;
         if (Number.isFinite(audio.duration) && audio.duration > 0.05) {
@@ -235,7 +232,6 @@ async function tryEdgeTtsServer(
         }
         currentRaf = window.requestAnimationFrame(tick);
       };
-
       audio.onplaying = () => {
         currentRaf = window.requestAnimationFrame(tick);
       };
@@ -252,9 +248,6 @@ async function tryEdgeTtsServer(
   }
 }
 
-/**
- * Animasi baca pelan sinkron ketika suara dimatikan (teks saja).
- */
 async function revealTextOnly(
   displayText: string,
   rate: number,
@@ -285,16 +278,12 @@ async function revealTextOnly(
   });
 }
 
-/**
- * Mengucapkan satu baris radio HT sampai BENAR-BENAR selesai dibaca sambil membuka
- * teks kata-demi-kata secara sinkron. Tidak akan pernah memotong pembicaraan di tengah!
- */
 export async function speakRadioLineSynced(opts: SpeakOptions): Promise<void> {
   const {
     displayText,
     role,
     enabled,
-    volume = 0.9,
+    volume = 0.92,
     pitch,
     rate,
     preferredVoiceName,
@@ -306,18 +295,16 @@ export async function speakRadioLineSynced(opts: SpeakOptions): Promise<void> {
   stopRadioSpeech();
 
   const spokenText = cleanTextForSpeech(displayText);
-  const targetRate = rate ?? (role === 'player' ? 0.96 : 0.94);
+  const targetRate = rate ?? (role === 'player' ? 0.95 : 0.93);
 
   if (!enabled) {
     await revealTextOnly(displayText, targetRate, onTextProgress, signal);
     return;
   }
 
-  // 1. Coba server Neural TTS lokal jika berjalan di localhost
   const usedServer = await tryEdgeTtsServer(spokenText, displayText, role, volume, onTextProgress, signal);
   if (usedServer || signal?.cancelled) return;
 
-  // 2. Fallback ke Web Speech API dengan pemilihan suara BAHASA INDONESIA terbaik (natural!)
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
     await revealTextOnly(displayText, targetRate, onTextProgress, signal);
     return;
@@ -328,7 +315,7 @@ export async function speakRadioLineSynced(opts: SpeakOptions): Promise<void> {
 
   const { primary, secondary } = pickBestIndonesianVoices(voices, preferredVoiceName);
   const chosenVoice = role === 'player' ? primary : secondary ?? primary;
-
+  const resolvedPitch = resolveMaleVoicePitch(chosenVoice, role, pitch);
   const estimatedMs = estimateSpeechDurationMs(spokenText, targetRate);
 
   await new Promise<void>((resolve) => {
@@ -355,6 +342,7 @@ export async function speakRadioLineSynced(opts: SpeakOptions): Promise<void> {
       }
       resolve();
     };
+
     activeCancelResolve = () => finish(false);
 
     const utter = new SpeechSynthesisUtterance(spokenText);
@@ -365,11 +353,9 @@ export async function speakRadioLineSynced(opts: SpeakOptions): Promise<void> {
       utter.lang = 'id-ID';
     }
     utter.volume = Math.max(0.1, Math.min(1, volume));
-    // Jaga pitch tetap natural (tidak diturunkan ekstrem seperti 0.72 yang terdengar robotik/aneh!)
-    utter.pitch = pitch ?? (role === 'player' ? 1.0 : 0.91);
+    utter.pitch = resolvedPitch;
     utter.rate = targetRate;
 
-    // Sinkronisasi presisi per kata ketika browser memicu `onboundary`
     utter.onboundary = (ev) => {
       if (finished || signal?.cancelled) return;
       if (ev.name === 'word' || typeof ev.charIndex === 'number') {
@@ -382,12 +368,9 @@ export async function speakRadioLineSynced(opts: SpeakOptions): Promise<void> {
     utter.onstart = () => {
       startedAt = performance.now();
     };
-
     utter.onend = () => finish(true);
     utter.onerror = () => finish(false);
 
-    // Fallback sinkronisasi lembut jika engine TTS browser tidak memicu `onboundary`
-    // (tetap mengikuti estimasi kecepatan baca Bahasa Indonesia & TIDAK memotong suara!).
     currentTimer = window.setInterval(() => {
       if (finished || signal?.cancelled) return;
       const elapsed = performance.now() - startedAt;
@@ -395,7 +378,6 @@ export async function speakRadioLineSynced(opts: SpeakOptions): Promise<void> {
         const ratio = Math.min(0.96, elapsed / Math.max(1000, estimatedMs));
         onTextProgress?.(sliceTextAtProgress(displayText, ratio));
       }
-      // Pengaman anti-hang ekstrem hanya bila speechSynthesis benar-benar macet jauh melewati durasi normal
       if (elapsed > estimatedMs + 11000) {
         try {
           window.speechSynthesis.cancel();
@@ -415,12 +397,11 @@ export async function speakRadioLineSynced(opts: SpeakOptions): Promise<void> {
   });
 }
 
-// Kompatibilitas mundur bagi pemanggil lama
 export async function speakRadioLine(
   rawText: string,
   role: 'player' | 'ai',
   enabled: boolean,
-  volume = 0.85
+  volume = 0.9
 ): Promise<void> {
   return speakRadioLineSynced({ displayText: rawText, role, enabled, volume });
 }

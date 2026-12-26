@@ -10,13 +10,17 @@ import type {
   IncomingRadioCall,
   RadioMessage,
   RadioSessionState,
+  OceanQuality,
   ShipTelemetry,
+  TrafficShipTelemetry,
 } from '../types/game';
+import { TRAFFIC_CONTAINER_FLEET } from '../game/trafficFleet';
 
 const STORAGE_KEY_AUDIO = 'cv_audio_settings_v1';
 const STORAGE_KEY_HUD = 'cv_hud_layout_v1';
 const STORAGE_KEY_RADAR_MINI = 'cv_radar_mini_v1';
 const STORAGE_KEY_RADIO_VOICE = 'cv_radio_voice_v1';
+const STORAGE_KEY_OCEAN_QUALITY = 'cv_ocean_quality_v1';
 
 export const HUD_MIN_SCALE = 0.35;
 export const HUD_MAX_SCALE = 1.25;
@@ -148,6 +152,8 @@ interface GameState {
   aiCloseEscort: boolean;
   telemetry: ShipTelemetry;
   aiShip: AiShipTelemetry;
+  aiFleet: TrafficShipTelemetry[];
+  oceanQuality: OceanQuality;
   radarOpen: boolean;
   cameraDistance: number;
   throttleTarget: number;
@@ -182,6 +188,8 @@ interface GameState {
   setAiCloseEscort: (active: boolean) => void;
   setTelemetry: (telemetry: ShipTelemetry) => void;
   setAiShip: (aiShip: AiShipTelemetry) => void;
+  setAiFleet: (aiFleet: TrafficShipTelemetry[]) => void;
+  setOceanQuality: (oceanQuality: OceanQuality) => void;
   toggleRadar: () => void;
   toggleThrusterSync: () => void;
   setCameraDistance: (distance: number) => void;
@@ -211,7 +219,32 @@ const initialHud =
     : { template: 'pc' as HudTemplate, transforms: { ...DEFAULT_HUD_TRANSFORMS } };
 const initialAudio = typeof window !== 'undefined' ? loadAudioSettings() : DEFAULT_AUDIO;
 const initialRadarMini = typeof window !== 'undefined' ? loadRadarMini() : false;
+function loadOceanQuality(): OceanQuality {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY_OCEAN_QUALITY);
+    if (raw === 'standar' || raw === 'ultra') return raw;
+  } catch {
+    // ignore
+  }
+  return 'ultra';
+}
+
 const initialRadioVoice = typeof window !== 'undefined' ? loadRadioVoiceName() : null;
+const initialOceanQuality: OceanQuality = typeof window !== 'undefined' ? loadOceanQuality() : 'ultra';
+
+const INITIAL_AI_FLEET: TrafficShipTelemetry[] = TRAFFIC_CONTAINER_FLEET.map((cfg) => ({
+  id: cfg.id,
+  name: cfg.name,
+  htNumber: cfg.htNumber,
+  posX: cfg.spawnOffsetX,
+  posZ: cfg.spawnOffsetZ,
+  headingDeg: ((-cfg.initialHeadingRad * 180) / Math.PI % 360 + 360) % 360,
+  speedKnots: cfg.cruiseThrottle * 14,
+  distanceMeters: Math.hypot(cfg.spawnOffsetX, cfg.spawnOffsetZ) * 4,
+  bearingDeg: ((-Math.atan2(cfg.spawnOffsetX, cfg.spawnOffsetZ) * 180) / Math.PI % 360 + 360) % 360,
+  color: cfg.radarColor,
+  avoiding: false,
+}));
 
 export const useGameStore = create<GameState>((set) => ({
   screen: 'menu',
@@ -315,6 +348,8 @@ export const useGameStore = create<GameState>((set) => ({
     hullDamagePct: 0,
     sinking: false,
   },
+  aiFleet: INITIAL_AI_FLEET,
+  oceanQuality: initialOceanQuality,
   radarOpen: true,
   cameraDistance: 64,
   throttleTarget: 0,
@@ -424,6 +459,15 @@ export const useGameStore = create<GameState>((set) => ({
   setAiCloseEscort: (aiCloseEscort) => set({ aiCloseEscort }),
   setTelemetry: (telemetry) => set({ telemetry }),
   setAiShip: (aiShip) => set({ aiShip }),
+  setAiFleet: (aiFleet) => set({ aiFleet }),
+  setOceanQuality: (oceanQuality) => {
+    try {
+      window.localStorage.setItem(STORAGE_KEY_OCEAN_QUALITY, oceanQuality);
+    } catch {
+      // ignore
+    }
+    set({ oceanQuality });
+  },
   toggleRadar: () => set((state) => ({ radarOpen: !state.radarOpen })),
   toggleThrusterSync: () =>
     set((state) => {

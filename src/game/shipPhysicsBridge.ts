@@ -1,3 +1,5 @@
+import { TRAFFIC_CONTAINER_FLEET } from './trafficFleet';
+
 export interface HullDamageMark {
   /** Posisi lokal relatif terhadap grup kapal */
   lx: number;
@@ -66,16 +68,25 @@ function createDefaultBody(halfLen: number, halfBeam: number, mass: number): Liv
 
 /**
  * Jembatan fisika real-time antar kapal (zero React re-render overhead):
- * - Dipakai oleh ContainerShip, AiCarrierShip, InfiniteOcean, dan useShipAudio.
+ * - Dipakai oleh ContainerShip, AiCarrierShip, AiTrafficFleet, InfiniteOcean, dan useShipAudio.
  */
 const defaultAi = createDefaultBody(29, 7.6, 90000);
 defaultAi.x = 240;
 defaultAi.z = 180;
 defaultAi.heading = Math.PI * 0.55;
 
+const defaultFleet: LiveShipPhysics[] = TRAFFIC_CONTAINER_FLEET.map((cfg) => {
+  const b = createDefaultBody(cfg.targetLength * 0.46, cfg.halfBeam, cfg.massTonnes);
+  b.x = cfg.spawnOffsetX;
+  b.z = cfg.spawnOffsetZ;
+  b.heading = cfg.initialHeadingRad;
+  return b;
+});
+
 export const shipPhysicsBridge = {
   player: createDefaultBody(22, 4.1, 65000),
   ai: defaultAi,
+  fleet: defaultFleet,
   spawnGraceTimer: 2.2,
   aiHornActive: false,
   aiHornDistance: 240,

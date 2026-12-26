@@ -1,3 +1,5 @@
+import { TRAFFIC_CONTAINER_FLEET } from '../game/trafficFleet';
+
 /**
  * Direktori Kapal & Nomor Radio HT VHF Maritim.
  * Setiap kapal memiliki nomor HT unik, Call Sign, saluran VHF kerja, dan frekuensi MHz tersendiri.
@@ -6,18 +8,13 @@
 export interface RadioVesselEntry {
   id: string;
   name: string;
-  /** Nomor HT unik 4 digit (contoh: 2406, 3108, 4212, 9014) */
   htNumber: string;
   callSign: string;
-  /** Kanal kerja khusus kapal ini */
   workingChannel: string;
-  /** Frekuensi VHF dalam MHz */
   frequencyMhz: string;
   roleLabel: string;
-  status: 'online' | 'standby';
-  /** True jika kapal memiliki entitas 3D yang bisa diberi perintah gerak */
+  status: 'online';
   isLive3D: boolean;
-  /** Profil pitch/rate agar tiap kapal terdengar seperti operator berbeda */
   voiceProfile: { pitch: number; rate: number };
   note: string;
 }
@@ -28,7 +25,7 @@ export const PLAYER_RADIO_IDENTITY = {
   callSign: 'YB-101',
   standbyChannel: 'CH 16',
   standbyFrequencyMhz: '156.800',
-  voiceProfile: { pitch: 1.0, rate: 0.96 },
+  voiceProfile: { pitch: 0.96, rate: 0.96 },
 } as const;
 
 export const RADIO_VESSELS: RadioVesselEntry[] = [
@@ -42,22 +39,22 @@ export const RADIO_VESSELS: RadioVesselEntry[] = [
     roleLabel: 'Kapal Induk Pengawal (3D)',
     status: 'online',
     isLive3D: true,
-    voiceProfile: { pitch: 0.92, rate: 0.94 },
+    voiceProfile: { pitch: 0.88, rate: 0.94 },
     note: 'Aktif · Terdeteksi di radar',
   },
-  {
-    id: 'mv-nusantara',
-    name: 'MV Nusantara',
-    htNumber: '3108',
-    callSign: 'YDA-204',
-    workingChannel: 'CH 08',
-    frequencyMhz: '156.400',
-    roleLabel: 'Kapal Kontainer Niaga',
-    status: 'online',
-    isLive3D: false,
-    voiceProfile: { pitch: 1.04, rate: 0.97 },
-    note: 'Aktif · Rute lintas utara',
-  },
+  ...TRAFFIC_CONTAINER_FLEET.map((ship) => ({
+    id: ship.id,
+    name: ship.name,
+    htNumber: ship.htNumber,
+    callSign: ship.callSign,
+    workingChannel: ship.workingChannel,
+    frequencyMhz: ship.frequencyMhz,
+    roleLabel: 'Kapal Kontainer (3D)',
+    status: 'online' as const,
+    isLive3D: true,
+    voiceProfile: ship.voiceProfile,
+    note: 'Aktif · Lalu lintas laut',
+  })),
   {
     id: 'km-baruna',
     name: 'KM Baruna',
@@ -65,10 +62,10 @@ export const RADIO_VESSELS: RadioVesselEntry[] = [
     callSign: 'PKX-881',
     workingChannel: 'CH 12',
     frequencyMhz: '156.600',
-    roleLabel: 'Kapal Tunda & SAR',
+    roleLabel: 'Kapal Tunda & Penyelamat',
     status: 'online',
     isLive3D: false,
-    voiceProfile: { pitch: 0.88, rate: 0.95 },
+    voiceProfile: { pitch: 0.85, rate: 0.94 },
     note: 'Siaga · Bantuan darurat',
   },
   {
@@ -81,7 +78,7 @@ export const RADIO_VESSELS: RadioVesselEntry[] = [
     roleLabel: 'Menara Lalu Lintas Laut',
     status: 'online',
     isLive3D: false,
-    voiceProfile: { pitch: 0.96, rate: 0.93 },
+    voiceProfile: { pitch: 0.91, rate: 0.93 },
     note: 'Aktif · Info cuaca & arus',
   },
 ];

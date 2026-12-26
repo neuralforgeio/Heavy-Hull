@@ -71,3 +71,31 @@ test('every vessel has a unique HT number and working channel', () => {
   assert.equal(findVesselByHtNumber('#9014')?.id, 'vts-pelabuhan');
   assert.equal(filterVesselsByQuery('3108').length, 1);
 });
+
+import { resolveMaleVoicePitch } from './radioSync';
+import { TRAFFIC_CONTAINER_FLEET } from '../game/trafficFleet';
+
+test('male Indonesian voice always beats female Indonesian voice when both exist', () => {
+  const female = { name: 'Microsoft Gadis Online (Natural)', lang: 'id-ID' };
+  const male = { name: 'Microsoft Ardi Online (Natural)', lang: 'id-ID' };
+  assert.ok(scoreIndonesianVoice(male) > scoreIndonesianVoice(female));
+});
+
+test('resolveMaleVoicePitch shifts female Google Bahasa Indonesia cleanly to male register', () => {
+  const googleId = { name: 'Google Bahasa Indonesia', lang: 'id-ID' };
+  const ardi = { name: 'Microsoft Ardi Online (Natural)', lang: 'id-ID' };
+  const googlePlayerPitch = resolveMaleVoicePitch(googleId, 'player');
+  const googleAiPitch = resolveMaleVoicePitch(googleId, 'ai', 0.88);
+  const ardiPlayerPitch = resolveMaleVoicePitch(ardi, 'player');
+  assert.ok(googlePlayerPitch <= 0.86, `expected shifted player pitch, got ${googlePlayerPitch}`);
+  assert.ok(googleAiPitch <= 0.83, `expected shifted ai pitch, got ${googleAiPitch}`);
+  assert.ok(ardiPlayerPitch >= 0.94, `expected natural male pitch, got ${ardiPlayerPitch}`);
+});
+
+test('all 5 AI container traffic ships are registered in the HT directory with unique channels', () => {
+  assert.equal(TRAFFIC_CONTAINER_FLEET.length, 5);
+  for (const ship of TRAFFIC_CONTAINER_FLEET) {
+    assert.equal(findVesselByHtNumber(ship.htNumber)?.id, ship.id);
+  }
+  assert.equal(RADIO_VESSELS.length, 8);
+});

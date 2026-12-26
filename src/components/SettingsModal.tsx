@@ -16,6 +16,8 @@ export function SettingsModal() {
   const resetHudTransforms = useGameStore((s) => s.resetHudTransforms);
   const steeringAutoCenter = useGameStore((s) => s.steeringAutoCenter);
   const setSteeringAutoCenter = useGameStore((s) => s.setSteeringAutoCenter);
+  const oceanQuality = useGameStore((s) => s.oceanQuality);
+  const setOceanQuality = useGameStore((s) => s.setOceanQuality);
   const setScreen = useGameStore((s) => s.setScreen);
   const screen = useGameStore((s) => s.screen);
 
@@ -32,16 +34,16 @@ export function SettingsModal() {
   };
 
   const templates: { id: HudTemplate; title: string; desc: string }[] = [
-    { id: 'pc', title: 'PC (Desktop)', desc: 'Konsol anjungan penuh menyatu di bagian bawah.' },
-    { id: 'mobile', title: 'Mobile (HP Split)', desc: 'Kemudi terpisah di kiri, instrumen & throttle ramping di kanan.' },
+    { id: 'pc', title: 'Komputer / Laptop', desc: 'Konsol anjungan penuh menyatu di bagian bawah.' },
+    { id: 'mobile', title: 'Ponsel (HP Terpisah)', desc: 'Kemudi terpisah di kiri, instrumen & tuas gas ramping di kanan.' },
     { id: 'tablet', title: 'Tablet', desc: 'Tata letak seimbang dengan panel radar & konsol sedang.' },
   ];
 
   return (
-    <div className="settings-backdrop" role="dialog" aria-label="Pengaturan Game">
+    <div className="settings-backdrop" role="dialog" aria-label="Pengaturan Permainan">
       <div className="settings-card">
         <div className="settings-head">
-          <h2>Settings</h2>
+          <h2>Pengaturan</h2>
           <button
             type="button"
             className="calc-close"
@@ -69,7 +71,7 @@ export function SettingsModal() {
             className={`settings-tab ${tab === 'hud' ? 'is-active' : ''}`}
             onClick={() => setTab('hud')}
           >
-            HUD &amp; Kontrol
+            Tampilan &amp; Kontrol
           </button>
           <button
             type="button"
@@ -78,7 +80,7 @@ export function SettingsModal() {
             className={`settings-tab ${tab === 'graphics' ? 'is-active' : ''}`}
             onClick={() => setTab('graphics')}
           >
-            Grafis
+            Grafis Laut
           </button>
         </div>
 
@@ -87,7 +89,7 @@ export function SettingsModal() {
             <div className="settings-group">
               <label className="settings-slider-row">
                 <div className="settings-slider-label">
-                  <span>Volume Utama (Master)</span>
+                  <span>Volume Utama</span>
                   <strong>{pct(audio.master)}</strong>
                 </div>
                 <input
@@ -117,7 +119,7 @@ export function SettingsModal() {
 
               <label className="settings-slider-row">
                 <div className="settings-slider-label">
-                  <span>Ombak &amp; Laut</span>
+                  <span>Suara Air &amp; Ombak</span>
                   <strong>{pct(audio.ocean)}</strong>
                 </div>
                 <input
@@ -132,7 +134,7 @@ export function SettingsModal() {
 
               <label className="settings-slider-row">
                 <div className="settings-slider-label">
-                  <span>Klakson (Player &amp; AI-USS)</span>
+                  <span>Klakson Kapal (Pemain &amp; AI-USS)</span>
                   <strong>{pct(audio.horn)}</strong>
                 </div>
                 <input
@@ -149,7 +151,7 @@ export function SettingsModal() {
 
           {tab === 'hud' && (
             <div className="settings-group">
-              <div className="settings-section-label">Template HUD Perangkat</div>
+              <div className="settings-section-label">Tata Letak Perangkat</div>
               <div className="hud-template-grid">
                 {templates.map((tpl) => (
                   <button
@@ -163,29 +165,27 @@ export function SettingsModal() {
                   </button>
                 ))}
               </div>
-
-              <div className="settings-action-row">
+              <div className="hud-editor-launch-row">
                 <button
                   type="button"
-                  className="settings-btn-primary"
+                  className="hud-launch-btn"
                   onClick={enterHudEditor}
                 >
-                  {hudEditMode ? 'Lanjutkan Edit HUD' : 'Atur Posisi & Ukuran HUD'}
+                  {hudEditMode ? 'Lanjutkan Atur Posisi' : 'Atur Posisi & Ukuran Panel'}
                 </button>
                 <button
                   type="button"
-                  className="settings-btn-ghost"
+                  className="hud-reset-layout-btn"
                   onClick={resetHudTransforms}
                 >
-                  Reset Posisi
+                  Atur Ulang
                 </button>
               </div>
-
               <label className="settings-toggle-row">
                 <div>
-                  <strong>Auto-Center Kemudi (Keyboard Kasual)</strong>
+                  <strong>Kemudi Kembali Otomatis</strong>
                   <span>
-                    Mati (realistis): kemudi menahan sudut terakhir sampai kamu klik <b>0° Midships</b>. Nyala: kemudi kembali perlahan ke 0° saat tombol dilepas.
+                    Mati (asli): sudut kemudi bertahan sampai Anda menekan <b>0° Tengah</b>. Nyala: kemudi kembali perlahan ke 0° saat tombol dilepas.
                   </span>
                 </div>
                 <input
@@ -198,12 +198,26 @@ export function SettingsModal() {
           )}
 
           {tab === 'graphics' && (
-            <div className="settings-coming-soon">
-              <span className="coming-badge">Coming Soon</span>
-              <strong>Pengaturan Grafis</strong>
-              <p>
-                Opsi kualitas bayangan, resolusi shader ombak, dan refleksi air sedang disiapkan untuk pembaruan berikutnya.
-              </p>
+            <div className="settings-group">
+              <div className="settings-section-label">Kualitas Grafis Laut Gerstner</div>
+              <div className="hud-template-grid">
+                <button
+                  type="button"
+                  className={`hud-tpl-card ${oceanQuality === 'ultra' ? 'is-selected' : ''}`}
+                  onClick={() => setOceanQuality('ultra')}
+                >
+                  <strong>Ultra (Direkomendasikan)</strong>
+                  <span>8 gelombang Gerstner, riak mikro 4-lapis, pantulan awan, kilau matahari &amp; buih renda penuh.</span>
+                </button>
+                <button
+                  type="button"
+                  className={`hud-tpl-card ${oceanQuality === 'standar' ? 'is-selected' : ''}`}
+                  onClick={() => setOceanQuality('standar')}
+                >
+                  <strong>Standar (Hemat Daya)</strong>
+                  <span>4 gelombang Gerstner ringan agar lancar di ponsel berspesifikasi rendah.</span>
+                </button>
+              </div>
             </div>
           )}
         </div>

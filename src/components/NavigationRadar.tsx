@@ -1,8 +1,8 @@
 import { GAME_CONFIG } from '../config/gameConfig';
 import { HUD_MAX_SCALE, HUD_MIN_SCALE, useGameStore } from '../store/useGameStore';
 
-const RADAR_MAX_RANGE_METERS = 1500;
 const RADAR_RADIUS_PX = 52;
+const RADAR_MAX_RANGE_M = 1500;
 
 function formatDistance(meters: number): string {
   if (meters >= 1000) return `${(meters / 1000).toFixed(2)} km`;
@@ -10,9 +10,10 @@ function formatDistance(meters: number): string {
 }
 
 /**
- * Navigation Radar Indicator real-time (North-Up):
- * - Dilengkapi tombol cepat perkecil/perbesar (`−` / `+`, skala sampai 35%!) dan mode `Mini` 1-klik.
- * - Menampilkan blip AI-USS + status AVOIDING / ASSIST / SINKING serta thruster aktif.
+ * Radar Navigasi (Utara di atas / North-Up) dengan:
+ * - Tampilan seluruh kapal: AI-USS + 5 kapal kontainer AI (MV Nusantara, Samudera, Garuda, Sriwijaya, Kartika)
+ * - Header 1 baris ringkas (`RADAR`) + tombol ukuran (− / +) sampai 35% dan mode mini
+ * - Label 100% Bahasa Indonesia
  */
 export function NavigationRadar() {
   const radarOpen = useGameStore((s) => s.radarOpen);
@@ -22,23 +23,27 @@ export function NavigationRadar() {
   const updateHudTransform = useGameStore((s) => s.updateHudTransform);
   const tel = useGameStore((s) => s.telemetry);
   const ai = useGameStore((s) => s.aiShip);
+  const aiFleet = useGameStore((s) => s.aiFleet);
 
   if (!radarOpen) return null;
 
-  const dxMeters = (ai.posX - tel.posX) * GAME_CONFIG.worldMetersPerUnit;
-  const dzMeters = (ai.posZ - tel.posZ) * GAME_CONFIG.worldMetersPerUnit;
-  const scale = RADAR_RADIUS_PX / RADAR_MAX_RANGE_METERS;
-  let blipX = -dxMeters * scale;
-  let blipY = -dzMeters * scale;
-  const r = Math.hypot(blipX, blipY);
-  if (r > RADAR_RADIUS_PX - 3) {
-    const ratio = (RADAR_RADIUS_PX - 3) / r;
-    blipX *= ratio;
-    blipY *= ratio;
-  }
-
   const cx = 64;
   const cy = 64;
+  const scale = RADAR_RADIUS_PX / RADAR_MAX_RANGE_M;
+
+  const mapBlip = (targetX: number, targetZ: number) => {
+    const dxMeters = -(targetX - tel.posX) * GAME_CONFIG.worldMetersPerUnit;
+    const dzMeters = -(targetZ - tel.posZ) * GAME_CONFIG.worldMetersPerUnit;
+    const dist = Math.hypot(dxMeters, dzMeters);
+    const clamped = Math.min(dist, RADAR_MAX_RANGE_M);
+    const ratio = dist > 0.01 ? clamped / dist : 0;
+    return {
+      x: dxMeters * ratio * scale,
+      y: dzMeters * ratio * scale,
+    };
+  };
+
+  const aiBlip = mapBlip(ai.posX, ai.posZ);
   const playerRot = tel.headingDeg;
   const aiRot = ai.headingDeg;
 
@@ -69,24 +74,24 @@ export function NavigationRadar() {
 
   const aiStatusColor = ai.avoiding || ai.sinking ? '#ef4444' : ai.assisting ? '#38bdf8' : '#f59e0b';
   const aiStatusLabel = ai.sinking
-    ? 'SINKING'
+    ? 'TENGGELAM'
     : ai.avoiding
-      ? 'AVOIDING'
+      ? 'HINDAR'
       : ai.assisting
-        ? 'ASSIST'
+        ? 'BANTU'
         : `${ai.speedKnots.toFixed(1)} kn`;
 
   if (radarMini) {
     return (
       <aside
         className="radar-panel is-mini"
-        aria-label="Navigation radar mode mini"
+        aria-label="Radar navigasi mode ringkas"
         data-radar-mini="true"
       >
         <div className="radar-mini-row">
           <span className="radar-mini-dot" style={{ background: aiStatusColor }} />
           <div className="radar-mini-info">
-            <strong>{ai.name}</strong>
+            <strong>{ai.name} (+{aiFleet.length})</strong>
             <span>
               {formatDistance(ai.distanceMeters)} · {String(Math.round(ai.bearingDeg)).padStart(3, '0')}°
             </span>
@@ -108,12 +113,13 @@ export function NavigationRadar() {
   return (
     <aside
       className="radar-panel"
-      aria-label="Navigation radar pendeteksi kapal lain"
+      aria-label="Radar navigasi pendeteksi armada kapal"
       data-radar-mini="false"
       data-radar-scale={radarScale.toFixed(2)}
+      data-radar-fleet-count={aiFleet.length}
     >
       <div className="radar-head">
-        <span>NAV RADAR</span>
+        <span className="radar-title-text">RADAR</span>
         <div className="radar-head-tools">
           <button
             type="button"
@@ -161,10 +167,13 @@ export function NavigationRadar() {
         <circle cx={cx} cy={cy} r={RADAR_RADIUS_PX} fill="none" stroke="rgba(74, 222, 128, 0.4)" strokeWidth="1" />
         <line x1={cx} y1={cy - RADAR_RADIUS_PX} x2={cx} y2={cy + RADAR_RADIUS_PX} stroke="rgba(74, 222, 128, 0.18)" strokeWidth="0.8" />
         <line x1={cx - RADAR_RADIUS_PX} y1={cy} x2={cx + RADAR_RADIUS_PX} y2={cy} stroke="rgba(74, 222, 128, 0.18)" strokeWidth="0.8" />
-        <text x={cx} y={12} textAnchor="middle" fill="#86efac" fontSize="8" fontWeight="800">N</text>
-        <text x={118} y={cy + 3} textAnchor="middle" fill="#6ee7b7" fontSize="7" fontWeight="700">E</text>
+
+        {/* Penunjuk arah mata angin Bahasa Indonesia: U (Utara), T (Timur), S (Selatan), B (Barat) */}
+        <text x={cx} y={12} textAnchor="middle" fill="#86efac" fontSize="8" fontWeight="800">U</text>
+        <text x={118} y={cy + 3} textAnchor="middle" fill="#6ee7b7" fontSize="7" fontWeight="700">T</text>
         <text x={cx} y={121} textAnchor="middle" fill="#6ee7b7" fontSize="7" fontWeight="700">S</text>
-        <text x={10} y={cy + 3} textAnchor="middle" fill="#6ee7b7" fontSize="7" fontWeight="700">W</text>
+        <text x={10} y={cy + 3} textAnchor="middle" fill="#6ee7b7" fontSize="7" fontWeight="700">B</text>
+
         <g transform={`rotate(${tel.windDirDeg} ${cx} ${cy})`}>
           <polygon points={`${cx},17 ${cx - 4},10 ${cx + 4},10`} fill="#38bdf8" stroke="#0f172a" strokeWidth="0.5" />
         </g>
@@ -172,6 +181,7 @@ export function NavigationRadar() {
           <line x1={cx} y1={18} x2={cx} y2={10} stroke="#fbbf24" strokeWidth="1.8" />
           <polygon points={`${cx},9 ${cx - 3.2},14 ${cx + 3.2},14`} fill="#fbbf24" />
         </g>
+
         <g className="radar-sweep" style={{ transformOrigin: `${cx}px ${cy}px` }}>
           <path
             d={`M ${cx} ${cy} L ${cx} ${cy - RADAR_RADIUS_PX} A ${RADAR_RADIUS_PX} ${RADAR_RADIUS_PX} 0 0 1 ${cx + 22} ${cy - 47} Z`}
@@ -179,6 +189,7 @@ export function NavigationRadar() {
           />
           <line x1={cx} y1={cy} x2={cx} y2={cy - RADAR_RADIUS_PX} stroke="#4ade80" strokeWidth="1.2" opacity="0.8" />
         </g>
+
         {predPoints.length >= 2 && (
           <polyline
             points={predPoints.join(' ')}
@@ -189,6 +200,7 @@ export function NavigationRadar() {
             opacity="0.78"
           />
         )}
+
         {Math.abs(tel.sogKnots) > 0.25 && (
           <line
             x1={cx}
@@ -201,22 +213,50 @@ export function NavigationRadar() {
             opacity="0.85"
           />
         )}
-        <g transform={`translate(${cx + blipX}, ${cy + blipY})`}>
-          <circle r="4.5" fill={aiStatusColor} opacity="0.34" />
+
+        {/* 5 Kapal Kontainer AI */}
+        {aiFleet.map((ship) => {
+          const bp = mapBlip(ship.posX, ship.posZ);
+          const color = ship.avoiding ? '#ef4444' : ship.color;
+          return (
+            <g key={ship.id} transform={`translate(${cx + bp.x}, ${cy + bp.y})`}>
+              <circle r="3.4" fill={color} opacity="0.32" />
+              <g transform={`rotate(${ship.headingDeg})`}>
+                <polygon points="0,-3.2 2.4,2.6 -2.4,2.6" fill={color} stroke="#0f172a" strokeWidth="0.4" />
+              </g>
+              <text
+                x={bp.x > 18 ? -4 : 4}
+                y={-3}
+                textAnchor={bp.x > 18 ? 'end' : 'start'}
+                fill="#e2e8f0"
+                fontSize="5.1"
+                fontWeight="700"
+              >
+                {ship.htNumber}
+              </text>
+            </g>
+          );
+        })}
+
+        {/* Kapal Induk AI-USS */}
+        <g transform={`translate(${cx + aiBlip.x}, ${cy + aiBlip.y})`}>
+          <circle r="4.8" fill={aiStatusColor} opacity="0.34" />
           <g transform={`rotate(${aiRot})`}>
-            <polygon points="0,-4.2 3,3.5 -3,3.5" fill={aiStatusColor} stroke="#0f172a" strokeWidth="0.6" />
+            <polygon points="0,-4.4 3.2,3.6 -3.2,3.6" fill={aiStatusColor} stroke="#0f172a" strokeWidth="0.6" />
           </g>
           <text
-            x={blipX > 18 ? -6 : 6}
+            x={aiBlip.x > 18 ? -6 : 6}
             y={-5}
-            textAnchor={blipX > 18 ? 'end' : 'start'}
+            textAnchor={aiBlip.x > 18 ? 'end' : 'start'}
             fill={ai.avoiding || ai.sinking ? '#fca5a5' : ai.assisting ? '#bae6fd' : '#fde68a'}
-            fontSize="6.8"
+            fontSize="6.6"
             fontWeight="800"
           >
             {ai.name}
           </text>
         </g>
+
+        {/* Kapal Pemain */}
         <g transform={`translate(${cx}, ${cy}) rotate(${playerRot})`}>
           <polygon points="0,-5 3.6,4 0,2.2 -3.6,4" fill="#38bdf8" stroke="#e0f2fe" strokeWidth="0.7" />
         </g>
@@ -233,12 +273,12 @@ export function NavigationRadar() {
           <span>{aiStatusLabel}</span>
         </div>
         <div className="radar-sub-row">
-          <span>COG {String(Math.round(tel.cogDeg)).padStart(3, '0')}°</span>
-          <span>DRFT {tel.driftAngleDeg >= 0 ? '+' : ''}{Math.round(tel.driftAngleDeg)}°</span>
+          <span>ARMADA +{aiFleet.length}</span>
+          <span>DRF {tel.driftAngleDeg >= 0 ? '+' : ''}{Math.round(tel.driftAngleDeg)}°</span>
         </div>
         <div className="radar-legend-row">
-          <span><i className="lg-w" />W {tel.windSpeedMs.toFixed(1)}</span>
-          <span><i className="lg-c" />C {tel.currentSpeedKt.toFixed(1)}</span>
+          <span><i className="lg-w" />A {tel.windSpeedMs.toFixed(1)}</span>
+          <span><i className="lg-c" />R {tel.currentSpeedKt.toFixed(1)}</span>
           <span className="radar-scale-pill">{Math.round(radarScale * 100)}%</span>
         </div>
       </div>

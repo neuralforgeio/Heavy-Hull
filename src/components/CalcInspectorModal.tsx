@@ -106,7 +106,7 @@ export function CalcInspectorModal({ open, onClose }: CalcInspectorModalProps) {
     <div className="calc-drawer calc-compact" role="dialog" aria-label="Kalkulasi rumus fisika hidrodinamika dan angin">
       <div className="calc-head">
         <div className="calc-title-wrap">
-          <span className="calc-badge">Calc</span>
+          <span className="calc-badge">Fisika</span>
           <strong>Physics Formula Log</strong>
         </div>
         <button type="button" className="calc-close" onClick={onClose} aria-label="Tutup panel kalkulasi">
@@ -122,7 +122,7 @@ export function CalcInspectorModal({ open, onClose }: CalcInspectorModalProps) {
         title={isDone ? 'Semua rumus terhitung' : 'Klik untuk lewati animasi ketik'}
       >
         <TypeLine index={0} tick={tick} className="calc-meta-line">
-          @ {snap.timestamp} · DEPTH {Math.round(snap.depthM)} m · W {snap.windSpeedMs.toFixed(1)} m/s · C {snap.currentSpeedKt.toFixed(1)} kn ({Math.round(snap.currentDirDeg)}°)
+          @ {snap.timestamp} · KEDALAMAN {Math.round(snap.depthM)} m · Angin {snap.windSpeedMs.toFixed(1)} m/s · Arus {snap.currentSpeedKt.toFixed(1)} kn ({Math.round(snap.currentDirDeg)}°)
         </TypeLine>
 
         <TypeLine index={1} tick={tick} className="calc-sec-mini">

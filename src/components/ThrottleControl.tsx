@@ -2,12 +2,12 @@ import { useRef } from 'react';
 import { useGameStore } from '../store/useGameStore';
 
 function getTelegraphLabel(throttle: number): string {
-  if (throttle > 0.78) return 'FULL AHEAD';
-  if (throttle > 0.42) return 'HALF AHEAD';
-  if (throttle > 0.08) return 'SLOW AHEAD';
-  if (throttle < -0.5) return 'FULL ASTERN';
-  if (throttle < -0.08) return 'SLOW ASTERN';
-  return 'STOP';
+  if (throttle > 0.78) return 'PENUH MAJU';
+  if (throttle > 0.42) return 'SETENGAH MAJU';
+  if (throttle > 0.08) return 'PELAN MAJU';
+  if (throttle < -0.5) return 'PENUH MUNDUR';
+  if (throttle < -0.08) return 'PELAN MUNDUR';
+  return 'BERHENTI';
 }
 
 // Skala persentase MCR (Maximum Continuous Rating) khas Engine Order Telegraph kapal niaga
@@ -24,10 +24,10 @@ const SCALE_MARKS = [
 ] as const;
 
 const PRESETS = [
-  { label: 'FULL', value: 1, title: 'Full Ahead (100%)' },
+  { label: 'PENUH', value: 1, title: 'Maju Penuh (100%)' },
   { label: '½', value: 0.5, title: 'Half Ahead (50%)' },
-  { label: 'STOP', value: 0, title: 'Stop Pelan (X / Space)' },
-  { label: 'REV', value: -0.75, title: 'Astern (-75%)' },
+  { label: 'STOP', value: 0, title: 'Berhenti (X / Spasi)' },
+  { label: 'MND', value: -0.75, title: 'Mundur (-75%)' },
 ] as const;
 
 /**
@@ -81,9 +81,9 @@ export function ThrottleControl() {
   };
 
   return (
-    <section className="hud-card chrome-throttle-panel" aria-label="Kontrol throttle mesin">
+    <section className="hud-card chrome-throttle-panel" aria-label="Kontrol tuas gas mesin">
       <div className="throttle-header">
-        <span className="metric-label">Throttle</span>
+        <span className="metric-label">Gas Mesin</span>
         <span className={`throttle-order ${isAhead ? 'is-ahead' : isAstern ? 'is-astern' : ''}`}>
           {label} ({percent > 0 ? `+${percent}%` : `${percent}%`})
         </span>
@@ -98,7 +98,7 @@ export function ThrottleControl() {
           onPointerUp={onPointerUp}
           onPointerCancel={onPointerUp}
           role="slider"
-          aria-label="Tuas throttle maju mundur"
+          aria-label="Tuas gas maju mundur"
           aria-valuemin={-100}
           aria-valuemax={100}
           aria-valuenow={percent}

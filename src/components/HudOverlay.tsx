@@ -87,7 +87,7 @@ export function HudOverlay() {
           <span>Geser panel &amp; klik − / + untuk mengubah ukuran ({hudTemplate.toUpperCase()})</span>
           <div className="hud-editor-actions">
             <button type="button" className="hud-ed-btn" onClick={resetHudTransforms}>
-              Reset
+              Ulang
             </button>
             <button type="button" className="hud-ed-btn is-done" onClick={() => setHudEditMode(false)}>
               Selesai
@@ -96,7 +96,7 @@ export function HudOverlay() {
         </div>
       )}
 
-      {/* Bar atas: Brand + ? + Calc + Radio HT + Settings di kiri, NAV RADAR di kanan */}
+      {/* Bar atas: Brand + ? + Calc + Radio HT + Settings di kiri, RADAR di kanan */}
       <header className="hud-top">
         <div className="hud-top-left">
           <div className="hud-brand-row">
@@ -123,10 +123,10 @@ export function HudOverlay() {
                 if (!calcOpen) setRadioOpen(false);
               }}
               aria-label="Buka kalkulasi fisika"
-              title="Calc — Rumus fisika air & angin"
+              title="Fisika — Rumus arus, angin & hambatan lambung"
             >
               <WindCalcIcon />
-              <span>Calc</span>
+              <span>Fisika</span>
             </button>
 
             <button
@@ -155,7 +155,7 @@ export function HudOverlay() {
               className="hud-gear-btn"
               onClick={() => setSettingsOpen(true)}
               aria-label="Buka pengaturan"
-              title="Settings"
+              title="Pengaturan"
             >
               ⚙
             </button>
@@ -165,9 +165,9 @@ export function HudOverlay() {
                 type="button"
                 className="hud-reset-btn"
                 onClick={triggerReset}
-                title="Perbaiki & reset posisi kedua kapal"
+                title="Perbaiki & atur ulang posisi semua kapal"
               >
-                Reset
+                Ulang
               </button>
             )}
           </div>

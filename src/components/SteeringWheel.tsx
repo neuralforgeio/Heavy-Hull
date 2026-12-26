@@ -79,8 +79,8 @@ export function SteeringWheel() {
     Math.abs(wheelTarget) < 0.04
       ? '0°'
       : wheelTarget > 0
-        ? `L ${Math.round(wheelTarget * 35)}°`
-        : `R ${Math.round(Math.abs(wheelTarget) * 35)}°`;
+        ? `KR ${Math.round(wheelTarget * 35)}°`
+        : `KN ${Math.round(Math.abs(wheelTarget) * 35)}°`;
 
   return (
     <div className="wheel-panel" aria-label="Roda kemudi kapal">
@@ -187,13 +187,13 @@ export function SteeringWheel() {
           title="Belok Kiri 5°"
           aria-label="Tambah kemudi kiri 5 derajat"
         >
-          L5
+          K5
         </button>
         <button
           type="button"
           className="wheel-mid-btn"
           onClick={() => setWheelTarget(0)}
-          title="Midships (0°)"
+          title="Kemudi Tengah (0°)"
           aria-label="Kembalikan kemudi ke 0 derajat"
         >
           {rudderLabel}
@@ -205,7 +205,7 @@ export function SteeringWheel() {
           title="Belok Kanan 5°"
           aria-label="Tambah kemudi kanan 5 derajat"
         >
-          R5
+          N5
         </button>
       </div>
     </div>

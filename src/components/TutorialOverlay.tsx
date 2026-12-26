@@ -172,7 +172,7 @@ export function TutorialOverlay({ open, onClose }: TutorialOverlayProps) {
               </div>
               <div className="tut-text">
                 <strong>Tuas Throttle (Kanan)</strong>
-                <span>Seret ke atas/bawah atau ketuk tombol <strong>FULL / ½ / STOP / REV</strong>.</span>
+                <span>Seret ke atas/bawah atau ketuk tombol <strong>PENUH / ½ / STOP / MND</strong>.</span>
               </div>
             </div>
 
@@ -194,7 +194,7 @@ export function TutorialOverlay({ open, onClose }: TutorialOverlayProps) {
                 </span>
               </div>
               <div className="tut-text">
-                <strong>Bow & Stern Thruster</strong>
+                <strong>Pendorong Haluan & Buritan</strong>
                 <span>Geser kiri (merah) atau kanan (hijau). Nilai <strong>tetap bertahan</strong> saat jari dilepas.</span>
               </div>
             </div>

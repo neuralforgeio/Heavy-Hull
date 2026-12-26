@@ -492,9 +492,14 @@ export function AiCarrierShip({ playerShipRef }: AiCarrierShipProps) {
           halfLen: b.halfLen,
           halfBeam: b.halfBeam,
         },
-        { isAssisting: helm.suppressHorn }
+        { isAssisting: helm.suppressHorn || isEscorting || gs.aiCloseEscort }
       );
 
+      if (helm.suppressHorn || isEscorting || gs.aiCloseEscort) {
+        if (gs.incomingCall?.vesselId === 'ai-uss' && gs.incomingCall.reason === 'collision_apology') {
+          gs.setIncomingCall(null);
+        }
+      }
       if (col.risk && col.fault !== 'none' && a.collisionRadioCooldown <= 0) {
         a.collisionRadioCooldown = 24;
         const msg = pickCollisionMessage(col.fault, a.collisionMsgSeed++);

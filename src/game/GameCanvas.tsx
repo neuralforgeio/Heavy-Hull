@@ -5,6 +5,7 @@ import { Canvas } from '@react-three/fiber';
 import * as THREE from 'three';
 import { GAME_CONFIG } from '../config/gameConfig';
 import { AiCarrierShip } from './AiCarrierShip';
+import { AiTrafficFleet } from './AiTrafficFleet';
 import { ContainerShip } from './ContainerShip';
 import { InfiniteOcean } from './InfiniteOcean';
 import { ShipCameraRig } from './ShipCameraRig';
@@ -26,7 +27,7 @@ class SceneErrorBoundary extends Component<{ children: ReactNode }, ErrorBoundar
     if (this.state.hasError) {
       return (
         <div className="error-fallback">
-          <h2>Gagal memuat scene 3D</h2>
+          <h2>Gagal memuat tampilan 3D</h2>
           <p>{this.state.message}</p>
           <p>
             Pastikan file <code>public/models/container_ship.glb</code> dan{' '}
@@ -56,7 +57,7 @@ export function GameCanvas() {
         gl={{
           antialias: true,
           toneMapping: THREE.ACESFilmicToneMapping,
-          toneMappingExposure: 1.05,
+          toneMappingExposure: 1.08,
         }}
       >
         <color attach="background" args={[GAME_CONFIG.ocean.fogColor]} />
@@ -68,21 +69,21 @@ export function GameCanvas() {
             GAME_CONFIG.ocean.fogFar,
           ]}
         />
-
         <Sky
           distance={450000}
           sunPosition={[120, 95, 160]}
-          inclination={0.52}
+          inclination={0.51}
           azimuth={0.25}
-          turbidity={6}
-          rayleigh={1.2}
+          turbidity={4.8}
+          rayleigh={1.35}
+          mieCoefficient={0.005}
+          mieDirectionalG={0.82}
         />
-
-        <ambientLight intensity={0.48} />
-        <hemisphereLight args={['#cfe4f4', '#1f4f6b', 0.85]} />
+        <ambientLight intensity={0.44} />
+        <hemisphereLight args={['#c8e3f8', '#0d3e59', 0.92]} />
         <directionalLight
-          position={[85, 100, 110]}
-          intensity={1.75}
+          position={[120, 95, 160]}
+          intensity={1.95}
           color="#fff4df"
           castShadow
           shadow-mapSize={[2048, 2048]}
@@ -91,18 +92,16 @@ export function GameCanvas() {
           shadow-camera-top={70}
           shadow-camera-bottom={-70}
           shadow-camera-near={10}
-          shadow-camera-far={340}
+          shadow-camera-far={380}
         />
-        <directionalLight position={[-60, 35, -80]} intensity={0.45} color="#9bc3e2" />
-
+        <directionalLight position={[-65, 38, -85]} intensity={0.48} color="#8fc0e6" />
         <InfiniteOcean shipRef={shipRef} />
         <WakeTrail shipRef={shipRef} />
-
         <Suspense fallback={null}>
           <ContainerShip shipRef={shipRef} />
           <AiCarrierShip playerShipRef={shipRef} />
+          <AiTrafficFleet playerShipRef={shipRef} />
         </Suspense>
-
         <ShipCameraRig shipRef={shipRef} />
       </Canvas>
     </SceneErrorBoundary>

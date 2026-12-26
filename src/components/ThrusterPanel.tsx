@@ -23,12 +23,11 @@ function ThrusterGauge({ label, keyHint, value, actual, onChange }: ThrusterGaug
           type="button"
           className="thruster-zero-btn"
           onClick={() => onChange(0)}
-          title={`Reset ${label} thruster ke 0%`}
+          title={`Kembalikan pendorong ${label.toLowerCase()} ke 0%`}
         >
           0
         </button>
       </div>
-
       <div className="bridge-thruster-gauge">
         <div className="thruster-bg-red" aria-hidden="true" />
         <div className="thruster-bg-green" aria-hidden="true" />
@@ -50,12 +49,11 @@ function ThrusterGauge({ label, keyHint, value, actual, onChange }: ThrusterGaug
           }}
           onDoubleClick={() => onChange(0)}
           className="thruster-input"
-          aria-label={`${label} thruster kiri kanan`}
+          aria-label={`Pendorong samping ${label.toLowerCase()} kiri kanan`}
         />
       </div>
-
       <div className={`bridge-led-sm ${pct > 0 ? 'is-green' : pct < 0 ? 'is-red' : ''}`}>
-        {pct === 0 ? '0%' : pct > 0 ? `R ${pct}%` : `L ${Math.abs(pct)}%`}
+        {pct === 0 ? '0%' : pct > 0 ? `KN ${pct}%` : `KR ${Math.abs(pct)}%`}
         {Math.abs(actualPct - pct) >= 4 && (
           <span className="thruster-actual-tag"> ({actualPct}%)</span>
         )}
@@ -65,9 +63,7 @@ function ThrusterGauge({ label, keyHint, value, actual, onChange }: ThrusterGaug
 }
 
 /**
- * Dual Lateral Thruster Console (atas = BOW Q/E, bawah = STERN F/G).
- * - Tombol LOCK/SYNC di atas menyinkronkan BOW & STERN bersamaan untuk gerak horizontal sejajar.
- * - Saat dilepas, nilai tetap bertahan pada persenan terakhir.
+ * Konsol Pendorong Samping Ganda (atas = HALUAN Q/E, bawah = BURITAN F/G).
  */
 export function ThrusterPanel() {
   const bowThrust = useGameStore((s) => s.bowThrust);
@@ -80,12 +76,12 @@ export function ThrusterPanel() {
   const toggleThrusterSync = useGameStore((s) => s.toggleThrusterSync);
 
   return (
-    <section className="bridge-module thruster-module" aria-label="Kontrol Bow dan Stern Thruster">
+    <section className="bridge-module thruster-module" aria-label="Kontrol Pendorong Haluan dan Buritan">
       <button
         type="button"
         className={`thruster-sync-btn ${thrusterSync ? 'is-locked' : ''}`}
         onClick={toggleThrusterSync}
-        title="Kunci sinkron Bow & Stern untuk gerak horizontal sejajar (crabbing)"
+        title="Kunci sinkron pendorong haluan & buritan untuk geser menyamping sejajar"
         aria-pressed={thrusterSync}
       >
         <svg viewBox="0 0 16 16" className="sync-icon" aria-hidden="true">
@@ -101,11 +97,10 @@ export function ThrusterPanel() {
             />
           )}
         </svg>
-        <span>{thrusterSync ? 'LOCK ON' : 'LOCK SYNC'}</span>
+        <span>{thrusterSync ? 'SINKRON AKTIF' : 'KUNCI SINKRON'}</span>
       </button>
-
-      <ThrusterGauge label="BOW" keyHint="Q/E" value={bowThrust} actual={bowActual} onChange={setBowThrust} />
-      <ThrusterGauge label="STERN" keyHint="F/G" value={sternThrust} actual={sternActual} onChange={setSternThrust} />
+      <ThrusterGauge label="HALUAN" keyHint="Q/E" value={bowThrust} actual={bowActual} onChange={setBowThrust} />
+      <ThrusterGauge label="BURITAN" keyHint="F/G" value={sternThrust} actual={sternActual} onChange={setSternThrust} />
     </section>
   );
 }

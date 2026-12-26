@@ -42,3 +42,13 @@ test('no false collision alarm when AI gently approaches to assist', () => {
   assert.equal(res.risk, false);
   assert.equal(res.fault, 'none');
 });
+
+test('AI never apologizes while assisting even at close range and fast closing speed', () => {
+  const res = evaluateCollisionWarning(
+    { x: 0, z: 0, vx: 0, vz: 0, halfLen: 22, halfBeam: 4.1 },
+    { x: 28, z: 0, vx: -8.5, vz: 0, halfLen: 29, halfBeam: 7.6 },
+    { isAssisting: true }
+  );
+  assert.equal(res.risk, false);
+  assert.equal(res.fault, 'none');
+});
