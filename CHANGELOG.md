@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.6.0] - 2026-12-26
+
+### Ditambahkan
+- **UI Radio HT Baru & Scrollable** + **30 saran pesan bernomor (`01`–`30`)** untuk militer, pelabuhan, dan kapal niaga.
+- **KRI Golok (688) TNI AL** (model 3D trimaran stealth prosedural dengan meriam haluan, rudal, radar berputar, dan bendera Merah-Putih) — bisa dikawal & dimintai tolong seperti `AI-USS`.
+- **Pilih Kapal Gratis di Menu Utama**: Container Voyage, KRI Golok (688), KMP Kelud, MT Garuda Energy, MT Tangguh Jaya, dan KM Baruna.
+- **Peta Laut Interaktif Layar Lebar (~66% layar)** lengkap dengan zoom/pan, rute putus-putus, panduan SOLAS pass-astern, dan **estimasi jam tiba asli dari jam perangkat pemain**.
+- **Kamera Anjungan (First-Person)** dengan tombol `Anjungan` / `3D` atau hotkey `V`.
+- **Versi Semantik Minimalis** dipindahkan ke pojok kiri bawah (`opacity: 0.5`, teks abu-abu kecil).
+
+### Diperbaiki
+- **Suara HT Senyap di Android Chrome**: Beralih dari `createMediaElementSource` ke `AudioContext.decodeAudioData` → `AudioBufferSourceNode` dengan fallback `HTMLAudioElement` polos dan watchdog timeout agar giliran bicara tidak pernah macet.
+- **Kendali Rute Manual**: Default `routeAutopilot = false` agar kemudi tetap manual mengikuti alur garis rute & saran belok kanan SOLAS.
+- **Fisika Belok Kapal AI**: Seluruh kapal AI kini memiliki batas laju kemudi realistis (tidak bisa berbelok tajam instan).
+- **Ombak Lebih Dominan Sedang–Tinggi**: `sampleSeaState()` disesuaikan agar gelombang sedang hingga tinggi jauh lebih sering dibanding laut datar.
+- **40/40 Unit Test Lulus** termasuk bias gelombang laut dan 13 stasiun unik.
+
 ## [0.5.0] - 2026-12-26
 
 ### Ditambahkan

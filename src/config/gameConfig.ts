@@ -1,6 +1,6 @@
 export const GAME_CONFIG = {
   name: 'Container Voyage',
-  version: 'v0.5.0',
+  version: 'v0.6.0',
   /** Skala konversi dunia 3D ke meter nyata (48 unit kapal kontainer ≈ 192 m). */
   worldMetersPerUnit: 4,
   /** Batas peta laut 500 km x 500 km (±250 km = ±62.500 unit dunia dari pusat). */

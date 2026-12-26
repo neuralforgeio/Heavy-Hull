@@ -19,6 +19,7 @@ export interface RadioVesselEntry {
   status: 'online';
   isLive3D: boolean;
   isPort?: boolean;
+  isMilitary?: boolean;
   portId?: string;
   berthNumber?: string;
   voiceStyle: RadioVoiceStyle;
@@ -49,6 +50,7 @@ export const RADIO_VESSELS: RadioVesselEntry[] = [
     roleLabel: 'Kapal Induk Patroli (3D)',
     status: 'online',
     isLive3D: true,
+    isMilitary: true,
     voiceStyle: { voice: 'id-ID-ArdiNeural', pitch: '-5Hz', rate: '-4%' },
     voiceProfile: { pitch: 0.88, rate: 0.94 },
     note: 'Patroli bebas · Tidak sandar dermaga',
@@ -64,6 +66,7 @@ export const RADIO_VESSELS: RadioVesselEntry[] = [
     roleLabel: `${ship.vesselTypeLabel} (3D)`,
     status: 'online' as const,
     isLive3D: true,
+    isMilitary: Boolean(ship.isMilitary),
     voiceStyle: ship.voiceStyle,
     voiceProfile: ship.voiceProfile,
     note: 'Aktif · Terdeteksi di radar',

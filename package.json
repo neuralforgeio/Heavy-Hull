@@ -1,7 +1,7 @@
 {
   "name": "heavy-hull",
   "private": true,
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Heavy Hull (Container Voyage) — Game simulasi kapal 3D dengan fisika maritim terpadu, Bow/Stern Thruster AI, Radio HT Bahasa Indonesia sinkron suara & teks, deteksi tabrakan CPA/TCPA, dan klakson kapal responsif.",
   "type": "module",
   "scripts": {

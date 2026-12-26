@@ -1,14 +1,14 @@
-# Heavy Hull — Container Voyage (`v0.5.0`)
+# Heavy Hull — Container Voyage (`v0.6.0`)
 
 Simulator pelayaran kapal kontainer 3D realistis berbasis web dengan **Three.js / React Three Fiber**, fisika hidrodinamika terpadu untuk pemain maupun AI, **suara manusia neural Bahasa Indonesia (`msedge-tts`)**, **5 daratan & pelabuhan Indonesia**, **Radar Navigasi SOLAS interaktif**, serta **sistem tabrakan N×N & panggilan darurat MAYDAY**.
 
 [![Live Demo](https://img.shields.io/badge/Live%20Demo-heavy--hull.vercel.app-0ea5e9?style=for-the-badge)](https://heavy-hull.vercel.app)
-[![Version](https://img.shields.io/badge/Release-v0.5.0-10b981?style=for-the-badge)](./CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Release-v0.6.0-10b981?style=for-the-badge)](./CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-f59e0b?style=for-the-badge)](./LICENSE)
 
 ---
 
-## Fitur Utama `v0.5.0`
+## Fitur Utama `v0.6.0`
 
 - **Kamera Terkunci Tengah Kapal** — Memperbaiki bug offset kamera setelah keluar dari menu utama sehingga orbit kamera selalu berada tepat di pusat lambung pemain.
 - **Laut Ultra Tanpa Kotak-Kotak (`C∞` Analytical Waves + 2D Simplex Noise)** — Menghilangkan garis kisi bilinear (`vnoise`) pada pantulan matahari menggunakan turunan gelombang kapiler analitik & Simplex Noise (`snoise`), lengkap dengan perubahan **keadaan laut acak (Datar / Sedang / Tinggi, paling sering Sedang → Tinggi)** yang memengaruhi laju kapal dan hanyutan saat diam.
@@ -26,12 +26,13 @@ Simulator pelayaran kapal kontainer 3D realistis berbasis web dengan **Three.js 
 
 ---
 
-## Daftar Stasiun Radio HT & Nomor IMO (12 Stasiun Aktif)
+## Daftar Stasiun Radio HT & Nomor IMO (13 Stasiun Aktif)
 
 | Stasiun | Tipe / Model 3D | Nomor IMO / Kode | HT | Kanal VHF | Catatan |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **Container Voyage** *(Pemain)* | Kapal Kontainer | `9401013` | `#0101` | `CH 16` | Kapal utama |
-| **AI-USS** | Kapal Induk `uss_enterprise.glb` | `9652404` | `#2406` | `CH 06` | Patroli bebas · Tidak sandar |
+| **AI-USS** | Kapal Induk `uss_enterprise.glb` | `9652404` | `#2406` | `CH 06` | Angkatan · Pengawal & Mayday |
+| **KRI Golok (688)** | Trimaran Stealth TNI AL (3D) | `9688007` | `#0688` | `CH 07` | Angkatan · Pengawal & Mayday |
 | **MV Nusantara** | Kontainer `container_ship.glb` | `9310800` | `#3108` | `CH 08` | Lalu lintas laut |
 | **KMP Kelud** | Ferry `indonesian_ferry.glb` | `9320908` | `#3209` | `CH 09` | Suara neural wanita/Indonesia |
 | **MT Garuda Energy** | Tanker Minyak `oil_tanker.glb` | `9331000` | `#3310` | `CH 10` | Tanker berat 82.000t |
@@ -45,6 +46,16 @@ Simulator pelayaran kapal kontainer 3D realistis berbasis web dengan **Three.js 
 | **Pelabuhan Bitung** | Dermaga `#05` · Sulut | `ID-BIT05` | `#9005` | `CH 19` | 2 Crane STS · Hub Timur |
 
 ---
+
+## Fitur Baru `v0.6.0`
+
+- **UI Radio HT Baru & Scrollable + 30 Saran Bernomor (`01`–`30`)** — Desain ringkas, elegan, bisa di-scroll mulus di HP & laptop.
+- **Perbaikan Suara Neural Android Chrome** — Pemutaran audio `/api/tts` beralih ke `AudioContext.decodeAudioData` + `AudioBufferSourceNode` (bebas bug senyap `createMediaElementSource` di mobile) + fallback `HTMLAudioElement` polos.
+- **Rute Manual & Peta Laut Layar Lebar (~66% Layar)** — Kemudi selalu manual saat rute dipilih (opsional `Auto Bantu`), lengkap dengan peta interaktif zoom/pan dan **jam tiba asli perangkat pemain**.
+- **KRI Golok (688) TNI AL & Pilih Kapal Gratis di Menu** — Bebas pilih 1 dari 6 kapal (Container Voyage, KRI Golok 688, KMP Kelud, MT Garuda Energy, MT Tangguh Jaya, KM Baruna). Seluruh kapal militer (`AI-USS` & `KRI Golok`) siap mengawal dan menolong!
+- **Kamera Anjungan (First-Person, tombol `V`)** — Mengunci pandangan tepat di anjungan menghadap haluan & ombak.
+- **Fisika Belok Realistis AI & Ombak Lebih Tinggi** — Seluruh kapal AI mengikuti batas laju kemudi inersia berat (tidak bisa banting tajam instan), dengan gelombang lebih sering sedang hingga tinggi.
+- **Versi Semantik Halus** — Ditampilkan kecil di pojok kiri bawah (`opacity: 0.5`).
 
 ## Kontrol
 
@@ -63,7 +74,7 @@ Simulator pelayaran kapal kontainer 3D realistis berbasis web dengan **Three.js 
 
 ```bash
 npm install
-npx tsx --test src/**/*.test.ts src/**/**/*.test.ts   # 39 unit tests
+npx tsx --test src/**/*.test.ts src/**/**/*.test.ts   # 40 unit tests
 npm run typecheck
 npm run build
 ```

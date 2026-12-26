@@ -1,3 +1,4 @@
+import { sampleSeaState } from './oceanConfig';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -43,4 +44,15 @@ test('sampleSeaDepth always stays within realistic 18m..92m bathymetry bounds', 
       assert.ok(d >= 18 && d <= 92, `depth out of range: ${d}`);
     }
   }
+});
+
+
+test('sampleSeaState lebih sering sedang ke tinggi dibanding datar', () => {
+  let calm = 0;
+  let total = 200;
+  for (let i = 0; i < total; i++) {
+    const s = sampleSeaState(i * 7.3);
+    if (s.label === 'Datar') calm++;
+  }
+  assert.ok(calm / total < 0.30, `Laut datar terlalu sering: ${calm}/${total}`);
 });

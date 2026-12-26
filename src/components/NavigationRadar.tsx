@@ -39,6 +39,7 @@ export function NavigationRadar() {
   const setRoutePortId = useGameStore((s) => s.setRoutePortId);
   const routeAutopilot = useGameStore((s) => s.routeAutopilot);
   const setRouteAutopilot = useGameStore((s) => s.setRouteAutopilot);
+  const setMapModalOpen = useGameStore((s) => s.setMapModalOpen);
   const routeStatus = useGameStore((s) => s.routeStatus);
   const maydayAlert = useGameStore((s) => s.maydayAlert);
   const seaStateLabel = useGameStore((s) => s.seaStateLabel);
@@ -159,6 +160,14 @@ export function NavigationRadar() {
       <div className="radar-header">
         <span className="radar-title">RADAR</span>
         <div className="radar-header-actions">
+          <button
+            type="button"
+            className="radar-range-btn"
+            onClick={() => setMapModalOpen(true)}
+            title="Buka peta laut layar lebar"
+          >
+            Peta
+          </button>
           <button
             type="button"
             className="radar-range-btn"
@@ -443,7 +452,7 @@ export function NavigationRadar() {
                 className={`radar-mini-pill ${routeAutopilot ? 'is-on' : ''}`}
                 onClick={() => setRouteAutopilot(!routeAutopilot)}
               >
-                {routeAutopilot ? 'Auto Rute' : 'Garis Saja'}
+                {routeAutopilot ? 'Auto Bantu' : 'Manual'}
               </button>
               <button
                 type="button"

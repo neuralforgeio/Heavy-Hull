@@ -1,11 +1,13 @@
 import { useState } from 'react';
 import { GAME_CONFIG } from '../config/gameConfig';
+import { getPlayerShipSpec } from '../config/playerShips';
 import { useGameStore } from '../store/useGameStore';
 import { CalcInspectorModal } from './CalcInspectorModal';
 import { HudEditableSlot } from './HudEditableSlot';
 import { MarineInstrument } from './MarineInstrument';
 import { NavigationRadar } from './NavigationRadar';
 import { RadioHtModal } from './RadioHtModal';
+import { SeaChartModal } from './SeaChartModal';
 import { SteeringWheel } from './SteeringWheel';
 import { ThrottleControl } from './ThrottleControl';
 import { ThrusterPanel } from './ThrusterPanel';
@@ -67,6 +69,10 @@ export function HudOverlay() {
   const playerDamage = useGameStore((s) => s.telemetry.hullDamagePct);
   const aiDamage = useGameStore((s) => s.aiShip.hullDamagePct);
   const scraping = useGameStore((s) => s.telemetry.scraping);
+  const cameraMode = useGameStore((s) => s.cameraMode);
+  const setCameraMode = useGameStore((s) => s.setCameraMode);
+  const selectedShipId = useGameStore((s) => s.selectedPlayerShipId);
+  const activeShipName = getPlayerShipSpec(selectedShipId).name;
 
   const [calcOpen, setCalcOpen] = useState(false);
 
@@ -101,9 +107,16 @@ export function HudOverlay() {
         <div className="hud-top-left">
           <div className="hud-brand-row">
             <div className="hud-card hud-brand">
-              <span className="hud-title">{GAME_CONFIG.name}</span>
-              <span className="hud-version">{GAME_CONFIG.version}</span>
+              <span className="hud-title">{activeShipName}</span>
             </div>
+            <button
+              type="button"
+              className={`hud-cam-btn ${cameraMode === 'first_person' ? 'is-active' : ''}`}
+              onClick={() => setCameraMode(cameraMode === 'first_person' ? 'third_person' : 'first_person')}
+              title="Ganti kamera Anjungan (First-Person) / 3D (tombol V)"
+            >
+              {cameraMode === 'first_person' ? '3D' : 'Anjungan'}
+            </button>
 
             <button
               type="button"
@@ -240,6 +253,10 @@ export function HudOverlay() {
       </footer>
 
       <TutorialOverlay open={tutorialOpen} onClose={() => setTutorialOpen(false)} />
+      <SeaChartModal />
+      <div className="hud-version-corner" aria-label="Versi aplikasi">
+        {GAME_CONFIG.version}
+      </div>
     </div>
   );
 }

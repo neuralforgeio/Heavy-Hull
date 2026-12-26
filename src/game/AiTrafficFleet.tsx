@@ -10,6 +10,7 @@ import { useGameStore } from '../store/useGameStore';
 import type { RadioChatterEntry, TrafficShipTelemetry } from '../types/game';
 import { worldToMaritimeCoords } from '../utils/geoCoords';
 import { resolveAllWorldCollisions } from './collisionSolver';
+import { KriGolokModel } from './KriGolokModel';
 import { shipPhysicsBridge } from './shipPhysicsBridge';
 import { computeEnvironmentAtTime, createBaseShipParams, stepShipPhysics } from './shipPhysicsCore';
 import type { ShipMotionState } from './shipPhysicsCore';
@@ -108,6 +109,27 @@ function nowTimeStr(): string {
  * (Ferry Indonesia, Tanker Minyak, Tanker LNG, Tugboat, Kapal Kontainer).
  */
 function TrafficVesselMesh({
+  cfg,
+  setRef,
+}: {
+  cfg: TrafficShipConfig;
+  setRef: (el: THREE.Group | null) => void;
+}) {
+  if (cfg.modelKey === 'kri_golok') {
+    return (
+      <group
+        name={`traffic-ship-${cfg.id}`}
+        ref={setRef}
+        position={[cfg.spawnOffsetX, -0.35, cfg.spawnOffsetZ]}
+      >
+        <KriGolokModel scale={cfg.targetLength / 26} />
+      </group>
+    );
+  }
+  return <TrafficGltfVesselMesh cfg={cfg} setRef={setRef} />;
+}
+
+function TrafficGltfVesselMesh({
   cfg,
   setRef,
 }: {
@@ -376,34 +398,65 @@ export function AiTrafficFleet({ playerShipRef }: AiTrafficFleetProps) {
       let bowThrust = 0;
       let sternThrust = 0;
 
+      // Perintah pengawalan khusus untuk kapal TNI AL KRI Golok (688)!
+      const kriOrder = cfg.id === 'kri-golok' ? gs.kriGolokOrder : 'patrol';
+      if (cfg.id === 'kri-golok' && !isSinking && !shouldRescue && kriOrder !== 'patrol') {
+        const pH = shipPhysicsBridge.player.heading;
+        const pFwdX = Math.sin(pH);
+        const pFwdZ = Math.cos(pH);
+        const pPortX = Math.cos(pH);
+        const pPortZ = -Math.sin(pH);
+        if (kriOrder === 'escort_port') {
+          item.waypointX = px + pPortX * 56;
+          item.waypointZ = pz + pPortZ * 56;
+          throttleTarget = Math.min(0.65, Math.max(0.25, Math.abs(shipPhysicsBridge.player.speed) / 14));
+        } else if (kriOrder === 'escort_starboard') {
+          item.waypointX = px - pPortX * 56;
+          item.waypointZ = pz - pPortZ * 56;
+          throttleTarget = Math.min(0.65, Math.max(0.25, Math.abs(shipPhysicsBridge.player.speed) / 14));
+        } else if (kriOrder === 'escort_ahead') {
+          item.waypointX = px + pFwdX * 82;
+          item.waypointZ = pz + pFwdZ * 82;
+          throttleTarget = Math.min(0.68, Math.max(0.28, Math.abs(shipPhysicsBridge.player.speed) / 13));
+        } else if (kriOrder === 'keep_clear') {
+          const ax = b.x - px;
+          const az = b.z - pz;
+          const al = Math.max(1, Math.hypot(ax, az));
+          item.waypointX = px + (ax / al) * 235;
+          item.waypointZ = pz + (az / al) * 235;
+        }
+        desiredX = (item.waypointX - b.x) / Math.max(1, Math.hypot(item.waypointX - b.x, item.waypointZ - b.z));
+        desiredZ = (item.waypointZ - b.z) / Math.max(1, Math.hypot(item.waypointX - b.x, item.waypointZ - b.z));
+      }
+
       const addRepulsion = (ox: number, oz: number, safeDist: number, strength: number) => {
         const dx = b.x - ox;
         const dz = b.z - oz;
         const d = Math.hypot(dx, dz);
         if (d < safeDist && d > 0.01) {
-          const factor = (1 - d / safeDist) * strength;
+          const factor = Math.pow(1 - d / safeDist, 1.35) * strength;
           desiredX += (dx / d) * factor;
           desiredZ += (dz / d) * factor;
-          if (d < safeDist * 0.72) {
+          if (d < safeDist * 0.68) {
             avoid = true;
-            throttleTarget = Math.min(throttleTarget, 0.22);
+            throttleTarget = Math.min(throttleTarget, 0.20);
           }
         }
       };
 
-      // Hindari kapal pemain, AI-USS, sesama kapal armada, & seluruh 5 daratan/dermaga
-      if (!shouldRescue || activeMayday?.vesselId !== 'player') {
-        addRepulsion(px, pz, 118, 3.4);
+      const isEscortingPlayer = cfg.id === 'kri-golok' && (kriOrder === 'escort_port' || kriOrder === 'escort_starboard' || kriOrder === 'escort_ahead');
+      if (!isEscortingPlayer && (!shouldRescue || activeMayday?.vesselId !== 'player')) {
+        addRepulsion(px, pz, 118, 1.65);
       }
       if (!shouldRescue || activeMayday?.vesselId !== 'ai-uss') {
-        addRepulsion(aiBody.x, aiBody.z, 128, 3.2);
+        addRepulsion(aiBody.x, aiBody.z, 130, 1.55);
       }
       for (let j = 0; j < items.length; j++) {
         if (j === i) continue;
-        addRepulsion(items[j].body.x, items[j].body.z, 108, 2.8);
+        addRepulsion(items[j].body.x, items[j].body.z, 108, 1.35);
       }
       for (const port of INDONESIAN_PORTS) {
-        addRepulsion(port.x, port.z, port.landRadius + 78, 4.5);
+        addRepulsion(port.x, port.z, port.landRadius + 82, 2.2);
       }
 
       if (isSinking) {
@@ -412,12 +465,19 @@ export function AiTrafficFleet({ playerShipRef }: AiTrafficFleetProps) {
 
       const desiredHeading = Math.atan2(desiredX, desiredZ);
       const err = normalizeAngleDiff(desiredHeading, b.heading);
-      const wheelTarget = THREE.MathUtils.clamp(-err / 0.65, -1, 1);
+      // Batasi laju belok kemudi & thruster agar SAMA REALISTISnya seperti kapal pemain (tidak bisa berbelok tajam instan!)
+      const rawWheel = THREE.MathUtils.clamp(-err / 1.15, -0.78, 0.78);
+      const maxRudderStep = 0.26 * dt;
+      const wheelTarget = THREE.MathUtils.clamp(
+        rawWheel,
+        b.rudderNormalized - maxRudderStep,
+        b.rudderNormalized + maxRudderStep
+      );
 
-      if (!isSinking && (avoid || Math.abs(err) > 0.52)) {
+      if (!isSinking && Math.abs(b.speed) < 3.2 && (avoid || Math.abs(err) > 0.62)) {
         const turnSign = err >= 0 ? -1 : 1;
-        bowThrust = turnSign * Math.min(0.85, Math.abs(err) * 0.85);
-        sternThrust = -turnSign * Math.min(0.65, Math.abs(err) * 0.65);
+        bowThrust = turnSign * Math.min(0.42, Math.abs(err) * 0.45);
+        sternThrust = -turnSign * Math.min(0.32, Math.abs(err) * 0.35);
       }
       item.avoiding = avoid;
 
@@ -425,7 +485,8 @@ export function AiTrafficFleet({ playerShipRef }: AiTrafficFleetProps) {
         maxForwardSpeed: cfg.modelKey === 'tugboat' ? 15.2 : 13.6,
         maxReverseSpeed: 4.5,
         thrusterLateralAccel: cfg.modelKey === 'tugboat' ? 2.1 : 1.24,
-        thrusterYawTorque: cfg.modelKey === 'tugboat' ? 2.3 : 1.52,
+        thrusterYawTorque: cfg.modelKey === 'tugboat' ? 1.45 : cfg.modelKey === 'kri_golok' ? 1.55 : 0.92,
+        rudderTorque: cfg.modelKey === 'kri_golok' ? 1.18 : 0.78,
       });
 
       const sinkFactor = fb?.sinking ? Math.max(0.08, 1 - fb.sinkDepth / 5.5) : 1;

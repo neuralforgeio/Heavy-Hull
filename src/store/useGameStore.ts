@@ -17,6 +17,7 @@ import type {
   ShipTelemetry,
   TrafficShipTelemetry,
 } from '../types/game';
+import type { PlayerShipId } from '../config/playerShips';
 import { TRAFFIC_CONTAINER_FLEET } from '../game/trafficFleet';
 
 const STORAGE_KEY_AUDIO = 'cv_audio_settings_v1';
@@ -158,6 +159,10 @@ interface GameState {
   routePortId: string | null;
   routeAutopilot: boolean;
   routeStatus: RouteAvoidanceStatus | null;
+  mapModalOpen: boolean;
+  selectedPlayerShipId: PlayerShipId;
+  cameraMode: 'third_person' | 'first_person';
+  kriGolokOrder: AiOrder;
   seaStateLabel: string;
   aiCloseEscort: boolean;
   telemetry: ShipTelemetry;
@@ -201,6 +206,10 @@ interface GameState {
   setRoutePortId: (portId: string | null) => void;
   setRouteAutopilot: (active: boolean) => void;
   setRouteStatus: (status: RouteAvoidanceStatus | null) => void;
+  setMapModalOpen: (open: boolean) => void;
+  setSelectedPlayerShipId: (id: PlayerShipId) => void;
+  setCameraMode: (mode: 'third_person' | 'first_person') => void;
+  setKriGolokOrder: (order: AiOrder) => void;
   setSeaStateLabel: (label: string) => void;
   setAiCloseEscort: (active: boolean) => void;
   setTelemetry: (telemetry: ShipTelemetry) => void;
@@ -288,8 +297,12 @@ export const useGameStore = create<GameState>((set) => ({
   radioChatter: [],
   dockingPortId: null,
   routePortId: null,
-  routeAutopilot: true,
+  routeAutopilot: false,
   routeStatus: null,
+  mapModalOpen: false,
+  selectedPlayerShipId: 'container',
+  cameraMode: 'third_person',
+  kriGolokOrder: 'patrol',
   seaStateLabel: 'Sedang',
   aiCloseEscort: false,
   telemetry: {
@@ -492,6 +505,10 @@ export const useGameStore = create<GameState>((set) => ({
   setRoutePortId: (routePortId) => set({ routePortId, dockingPortId: routePortId }),
   setRouteAutopilot: (routeAutopilot) => set({ routeAutopilot }),
   setRouteStatus: (routeStatus) => set({ routeStatus }),
+  setMapModalOpen: (mapModalOpen) => set({ mapModalOpen }),
+  setSelectedPlayerShipId: (selectedPlayerShipId) => set({ selectedPlayerShipId }),
+  setCameraMode: (cameraMode) => set({ cameraMode }),
+  setKriGolokOrder: (kriGolokOrder) => set({ kriGolokOrder }),
   setSeaStateLabel: (seaStateLabel) => set({ seaStateLabel }),
   setAiCloseEscort: (aiCloseEscort) => set({ aiCloseEscort }),
   setTelemetry: (telemetry) => set({ telemetry }),

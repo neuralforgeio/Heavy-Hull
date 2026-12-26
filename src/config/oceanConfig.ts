@@ -71,11 +71,11 @@ export function sampleSeaState(timeSec: number): SeaStateSnapshot {
     0.52 * Math.sin(timeSec * 0.043 + 0.7) +
     0.31 * Math.sin(timeSec * 0.097 + 2.4) +
     0.17 * Math.cos(timeSec * 0.021 + 4.2);
-  // Bias ke Sedang → Tinggi (sekitar 0.48 datar sampai 1.52 tinggi, median ~1.12)
-  const raw = 1.12 + n * 0.44;
-  const waveScale = Math.max(0.45, Math.min(1.52, raw));
+  // Dominan Gelombang Agak Tinggi → Tinggi (hanya ~12% datar, ~88% sedang/tinggi realistis!)
+  const raw = 1.34 + n * 0.46;
+  const waveScale = Math.max(0.68, Math.min(1.78, raw));
   const label: SeaStateLabel =
-    waveScale < 0.76 ? 'Datar' : waveScale < 1.18 ? 'Sedang' : 'Tinggi';
+    waveScale < 0.90 ? 'Datar' : waveScale < 1.28 ? 'Sedang' : 'Tinggi';
   const speedMultiplier = Math.max(0.78, Math.min(1.03, 1.05 - waveScale * 0.16));
   const orbitalPushGain = 0.45 + waveScale * 0.95;
 

@@ -1,13 +1,11 @@
 import type { RadioVoiceStyle } from '../types/game';
 
-export type VesselModelKey = 'container' | 'ferry' | 'oil_tanker' | 'lng_tanker' | 'tugboat';
+export type VesselModelKey = 'container' | 'ferry' | 'oil_tanker' | 'lng_tanker' | 'tugboat' | 'kri_golok';
 
 export interface TrafficShipConfig {
   id: string;
   name: string;
-  /** Nomor IMO unik 7 digit standar maritim internasional */
   imoNumber: string;
-  /** Nomor panggil HT cepat (4 digit) */
   htNumber: string;
   callSign: string;
   workingChannel: string;
@@ -15,31 +13,24 @@ export interface TrafficShipConfig {
   vesselTypeLabel: string;
   modelKey: VesselModelKey;
   modelPath: string;
-  /** Koreksi rotasi model sumber agar haluan menghadap +Z */
   modelHeadingOffsetRad: number;
   massTonnes: number;
   targetLength: number;
   halfBeam: number;
-  /** Posisi awal relatif terhadap pemain (unit dunia) */
   spawnOffsetX: number;
   spawnOffsetZ: number;
-  /** Arah hadap awal (radian, 0 = +Z) */
   initialHeadingRad: number;
-  /** Kecepatan jelajah (throttle 0..1) */
   cruiseThrottle: number;
-  /** Radius area patroli di sekitar pemain / antar pelabuhan */
   orbitRadius: number;
-  /** Warna aksen label radar */
   radarColor: string;
-  /** Apakah kapal diizinkan sandar di dermaga (true untuk kapal niaga) */
   canDock: boolean;
-  /** Karakter suara neural manusia Bahasa Indonesia (msedge-tts) */
+  /** True untuk kapal perang/angkatan (AI-USS & KRI Golok) — bisa mengawal & menolong! */
+  isMilitary?: boolean;
   voiceStyle: RadioVoiceStyle;
-  /** Profil pitch/rate fallback */
   voiceProfile: { pitch: number; rate: number };
 }
 
-export const VESSEL_MODEL_PATHS: Record<VesselModelKey, string> = {
+export const VESSEL_MODEL_PATHS: Record<Exclude<VesselModelKey, 'kri_golok'>, string> = {
   container: '/models/container_ship.glb',
   ferry: '/models/indonesian_ferry.glb',
   oil_tanker: '/models/oil_tanker.glb',
@@ -48,6 +39,32 @@ export const VESSEL_MODEL_PATHS: Record<VesselModelKey, string> = {
 };
 
 export const TRAFFIC_CONTAINER_FLEET: TrafficShipConfig[] = [
+  {
+    id: 'kri-golok',
+    name: 'KRI Golok (688)',
+    imoNumber: '9688007',
+    htNumber: '0688',
+    callSign: 'KRI-688',
+    workingChannel: 'CH 07',
+    frequencyMhz: '156.350',
+    vesselTypeLabel: 'Kapal Cepat Rudal · TNI AL',
+    modelKey: 'kri_golok',
+    modelPath: '',
+    modelHeadingOffsetRad: 0,
+    massTonnes: 2400,
+    targetLength: 32,
+    halfBeam: 4.1,
+    spawnOffsetX: -145,
+    spawnOffsetZ: -115,
+    initialHeadingRad: 0.45,
+    cruiseThrottle: 0.56,
+    orbitRadius: 340,
+    radarColor: '#f87171',
+    canDock: false,
+    isMilitary: true,
+    voiceStyle: { voice: 'id-ID-ArdiNeural', pitch: '-4Hz', rate: '-1%' },
+    voiceProfile: { pitch: 0.90, rate: 0.96 },
+  },
   {
     id: 'mv-nusantara',
     name: 'MV Nusantara',
@@ -67,7 +84,7 @@ export const TRAFFIC_CONTAINER_FLEET: TrafficShipConfig[] = [
     spawnOffsetZ: 245,
     initialHeadingRad: -2.4,
     cruiseThrottle: 0.44,
-    orbitRadius: 360,
+    orbitRadius: 380,
     radarColor: '#a78bfa',
     canDock: true,
     voiceStyle: { voice: 'id-ID-ArdiNeural', pitch: '-3Hz', rate: '-3%' },
@@ -88,11 +105,11 @@ export const TRAFFIC_CONTAINER_FLEET: TrafficShipConfig[] = [
     massTonnes: 24000,
     targetLength: 40,
     halfBeam: 4.1,
-    spawnOffsetX: -195,
+    spawnOffsetX: -205,
     spawnOffsetZ: 185,
     initialHeadingRad: 2.15,
     cruiseThrottle: 0.46,
-    orbitRadius: 390,
+    orbitRadius: 400,
     radarColor: '#34d399',
     canDock: true,
     voiceStyle: { voice: 'id-ID-GadisNeural', pitch: '0Hz', rate: '-2%' },
@@ -113,11 +130,11 @@ export const TRAFFIC_CONTAINER_FLEET: TrafficShipConfig[] = [
     massTonnes: 82000,
     targetLength: 52,
     halfBeam: 4.6,
-    spawnOffsetX: 315,
+    spawnOffsetX: 325,
     spawnOffsetZ: -45,
     initialHeadingRad: -1.45,
     cruiseThrottle: 0.40,
-    orbitRadius: 430,
+    orbitRadius: 440,
     radarColor: '#fb923c',
     canDock: true,
     voiceStyle: { voice: 'id-ID-ArdiNeural', pitch: '-6Hz', rate: '-4%' },
@@ -138,11 +155,11 @@ export const TRAFFIC_CONTAINER_FLEET: TrafficShipConfig[] = [
     massTonnes: 76000,
     targetLength: 50,
     halfBeam: 4.5,
-    spawnOffsetX: -255,
-    spawnOffsetZ: -205,
+    spawnOffsetX: -265,
+    spawnOffsetZ: -215,
     initialHeadingRad: 0.72,
     cruiseThrottle: 0.42,
-    orbitRadius: 440,
+    orbitRadius: 450,
     radarColor: '#2dd4bf',
     canDock: true,
     voiceStyle: { voice: 'id-ID-ArdiNeural', pitch: '+2Hz', rate: '-2%' },
@@ -166,8 +183,8 @@ export const TRAFFIC_CONTAINER_FLEET: TrafficShipConfig[] = [
     spawnOffsetX: -120,
     spawnOffsetZ: 120,
     initialHeadingRad: 0.35,
-    cruiseThrottle: 0.52,
-    orbitRadius: 290,
+    cruiseThrottle: 0.50,
+    orbitRadius: 310,
     radarColor: '#facc15',
     canDock: true,
     voiceStyle: { voice: 'id-ID-ArdiNeural', pitch: '-8Hz', rate: '-1%' },
@@ -188,11 +205,11 @@ export const TRAFFIC_CONTAINER_FLEET: TrafficShipConfig[] = [
     massTonnes: 64000,
     targetLength: 48,
     halfBeam: 4.1,
-    spawnOffsetX: 170,
-    spawnOffsetZ: -285,
+    spawnOffsetX: 175,
+    spawnOffsetZ: -295,
     initialHeadingRad: -0.45,
-    cruiseThrottle: 0.46,
-    orbitRadius: 380,
+    cruiseThrottle: 0.45,
+    orbitRadius: 390,
     radarColor: '#f472b6',
     canDock: true,
     voiceStyle: { voice: 'id-ID-GadisNeural', pitch: '-2Hz', rate: '-3%' },

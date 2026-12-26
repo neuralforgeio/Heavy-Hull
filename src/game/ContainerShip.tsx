@@ -4,7 +4,10 @@ import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { sampleOceanHeight, sampleSeaDepth } from '../config/oceanConfig';
 import { estimateTravelSeconds, findPortById, formatEtaLabel, getPortBerthTarget } from '../config/portsConfig';
+import { getPlayerShipSpec } from '../config/playerShips';
+import type { PlayerShipSpec } from '../config/playerShips';
 import { SHIP_CONFIG } from '../config/shipConfig';
+import { KriGolokModel } from './KriGolokModel';
 import { computeSolasPassAsternRoute } from '../utils/solasRouting';
 import type { TrafficTrack } from '../utils/solasRouting';
 import { useShipControls } from '../hooks/useShipControls';
@@ -132,8 +135,67 @@ function rigOriginalHullParts(root: THREE.Object3D): {
 }
 
 
+function PlayerGltfMesh({
+  spec,
+  propPivotsRef,
+  rudderPivotsRef,
+}: {
+  spec: PlayerShipSpec;
+  propPivotsRef: React.MutableRefObject<THREE.Group[]>;
+  rudderPivotsRef: React.MutableRefObject<THREE.Group[]>;
+}) {
+  const { scene } = useGLTF(spec.modelPath!);
+  const normalized = useMemo(() => {
+    scene.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(scene);
+    const size = new THREE.Vector3();
+    const center = new THREE.Vector3();
+    box.getSize(size);
+    box.getCenter(center);
+    const horizontalMax = Math.max(size.x, size.z, 0.001);
+    const scale = spec.targetLength / horizontalMax;
+    const autoYaw = size.x > size.z ? Math.PI / 2 : 0;
+    const clone = scene.clone(true);
+    clone.traverse((child) => {
+      if ((child as THREE.Mesh).isMesh) {
+        const m = child as THREE.Mesh;
+        m.castShadow = true;
+        m.receiveShadow = true;
+      }
+    });
+    return {
+      object: clone,
+      scale,
+      offset: new THREE.Vector3(-center.x, -box.min.y, -center.z),
+      autoYaw,
+    };
+  }, [scene, spec.targetLength]);
+
+  useEffect(() => {
+    const rigged = rigOriginalHullParts(normalized.object);
+    propPivotsRef.current = rigged.propPivots;
+    rudderPivotsRef.current = rigged.rudderPivots;
+    return () => {
+      rigged.cleanup();
+      propPivotsRef.current = [];
+      rudderPivotsRef.current = [];
+    };
+  }, [normalized.object, propPivotsRef, rudderPivotsRef]);
+
+  return (
+    <group rotation={[0, normalized.autoYaw + spec.headingOffsetRad, 0]}>
+      <group scale={normalized.scale}>
+        <group position={normalized.offset}>
+          <primitive object={normalized.object} />
+        </group>
+      </group>
+    </group>
+  );
+}
+
 export function ContainerShip({ shipRef }: ContainerShipProps) {
-  const { scene } = useGLTF(SHIP_CONFIG.modelPath);
+  const selectedShipId = useGameStore((s) => s.selectedPlayerShipId);
+  const shipSpec = useMemo(() => getPlayerShipSpec(selectedShipId), [selectedShipId]);
   const { readKeyboardInput } = useShipControls();
   const setTelemetry = useGameStore((s) => s.setTelemetry);
   const resetCount = useGameStore((s) => s.resetCount);
@@ -190,41 +252,6 @@ export function ContainerShip({ shipRef }: ContainerShipProps) {
     resetShipBridgeBody(shipPhysicsBridge.player);
     setDamageMarks([]);
   }, [resetCount, shipRef]);
-
-  const normalization = useMemo(() => {
-    scene.updateMatrixWorld(true);
-    const box = new THREE.Box3().setFromObject(scene);
-    const size = new THREE.Vector3();
-    const center = new THREE.Vector3();
-    box.getSize(size);
-    box.getCenter(center);
-
-    const horizontalMax = Math.max(size.x, size.z, 0.001);
-    const scale = SHIP_CONFIG.targetLength / horizontalMax;
-    const autoYaw = size.x > size.z ? Math.PI / 2 : 0;
-
-    return {
-      scale,
-      offset: new THREE.Vector3(-center.x, -box.min.y, -center.z),
-      autoYaw,
-    };
-  }, [scene]);
-
-  useEffect(() => {
-    scene.traverse((child) => {
-      if ((child as THREE.Mesh).isMesh) {
-        const mesh = child as THREE.Mesh;
-        mesh.castShadow = true;
-        mesh.receiveShadow = true;
-      }
-    });
-
-    const rigged = rigOriginalHullParts(scene);
-    if (rigged.propPivots.length > 0) propPivotsRef.current = rigged.propPivots;
-    if (rigged.rudderPivots.length > 0) rudderPivotsRef.current = rigged.rudderPivots;
-
-    return () => rigged.cleanup();
-  }, [scene]);
 
   useEffect(() => {
     if (shipRef.current) shipRef.current.rotation.order = 'YXZ';
@@ -391,7 +418,7 @@ export function ContainerShip({ shipRef }: ContainerShipProps) {
     }
 
     // 4. Jalankan mesin fisika kapal terpadu (identik antara Player & AI)
-    const playerParams = createBaseShipParams(cfg.massTonnes);
+    const playerParams = createBaseShipParams(shipSpec.massTonnes, { maxForwardSpeed: shipSpec.maxForwardSpeed, maxReverseSpeed: shipSpec.maxReverseSpeed });
     const envNow = computeEnvironmentAtTime(t);
     const motion = {
       x: ship.position.x,
@@ -646,13 +673,11 @@ export function ContainerShip({ shipRef }: ContainerShipProps) {
 
   return (
     <group ref={shipRef} name="container-ship-root">
-      <group rotation={[0, normalization.autoYaw + SHIP_CONFIG.headingOffsetRad, 0]}>
-        <group scale={normalization.scale}>
-          <group position={normalization.offset}>
-            <primitive object={scene} />
-          </group>
-        </group>
-      </group>
+      {shipSpec.modelPath ? (
+        <PlayerGltfMesh spec={shipSpec} propPivotsRef={propPivotsRef} rudderPivotsRef={rudderPivotsRef} />
+      ) : (
+        <KriGolokModel scale={shipSpec.targetLength / 26} />
+      )}
 
       {damageMarks.map((m, idx) => (
         <mesh

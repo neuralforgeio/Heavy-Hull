@@ -96,9 +96,9 @@ test('resolveMaleVoicePitch shifts female Google Bahasa Indonesia cleanly to mal
 });
 
 test('all 5 AI container traffic ships are registered in the HT directory with unique channels', () => {
-  assert.equal(TRAFFIC_CONTAINER_FLEET.length, 6);
+  assert.equal(TRAFFIC_CONTAINER_FLEET.length, 7);
   for (const ship of TRAFFIC_CONTAINER_FLEET) {
     assert.equal(findVesselByHtNumber(ship.htNumber)?.id, ship.id);
   }
-  assert.equal(RADIO_VESSELS.length, 12);
+  assert.equal(RADIO_VESSELS.length, 13);
 });
