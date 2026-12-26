@@ -3,17 +3,26 @@ import { useGLTF } from '@react-three/drei';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { GAME_CONFIG } from '../config/gameConfig';
-import { sampleOceanHeight } from '../config/oceanConfig';
+import { sampleOceanHeight, sampleSeaDepth } from '../config/oceanConfig';
 import { AI_SHIP_CONFIG } from '../config/shipConfig';
 import { useGameStore } from '../store/useGameStore';
+import { computeAiHelmCommand } from './aiHelmController';
+import { evaluateCollisionWarning, pickCollisionMessage } from './collisionWarning';
 import { resetShipBridgeBody, shipPhysicsBridge } from './shipPhysicsBridge';
 import type { HullDamageMark } from './shipPhysicsBridge';
+import {
+  computeEnvironmentAtTime,
+  createBaseShipParams,
+  stepShipPhysics,
+  wrapAngleRad,
+} from './shipPhysicsCore';
 
 interface AiCarrierShipProps {
   playerShipRef: React.RefObject<THREE.Group>;
 }
 
-const MAX_WAKE_PATCHES = 120;
+const MAX_WAKE_PATCHES = 130;
+const MAX_THRUSTER_JETS = 120;
 
 const WAKE_VS = /* glsl */ `
   attribute float aAlpha;
@@ -57,50 +66,62 @@ function createFoamTex(): THREE.CanvasTexture {
   return tex;
 }
 
-function wrapAngleRad(angle: number): number {
-  let a = angle;
-  while (a > Math.PI) a -= Math.PI * 2;
-  while (a < -Math.PI) a += Math.PI * 2;
-  return a;
-}
-
 function pickInitialSpawn(px = 0, pz = 0) {
   const angle = (0.42 + Math.random() * 1.2) * (Math.random() > 0.5 ? 1 : -1);
-  const dist = AI_SHIP_CONFIG.spawnMinDist + Math.random() * (AI_SHIP_CONFIG.spawnMaxDist - AI_SHIP_CONFIG.spawnMinDist);
+  const dist =
+    AI_SHIP_CONFIG.spawnMinDist +
+    Math.random() * (AI_SHIP_CONFIG.spawnMaxDist - AI_SHIP_CONFIG.spawnMinDist);
   const x = px + Math.sin(angle) * dist;
   const z = pz + Math.cos(angle) * dist;
-  // Mulai melaju tangensial menjauh agar tidak pernah mengarah lurus menabrak pemain saat start
   const heading = wrapAngleRad(angle + Math.PI * 0.55);
   return { x, z, heading };
 }
 
+const AI_PHYSICS_PARAMS = createBaseShipParams(AI_SHIP_CONFIG.massTonnes, {
+  maxForwardSpeed: AI_SHIP_CONFIG.maxForwardSpeed,
+  maxReverseSpeed: AI_SHIP_CONFIG.maxReverseSpeed,
+  thrusterSpoolRate: AI_SHIP_CONFIG.thrusterSpoolRate,
+  thrusterLateralAccel: AI_SHIP_CONFIG.thrusterLateralAccel,
+  thrusterYawTorque: AI_SHIP_CONFIG.thrusterYawTorque,
+  solasRudderRate: 0.16,
+});
+
 /**
- * Kapal induk otonom AI (`AI-USS` / USS Enterprise CVN-65):
- * - Selalu melaju mulus ke depan dengan rute patroli acak di sekitar pemain.
- * - Mengunci arah belok penghindaran (avoidTurnSign) agar TIDAK PERNAH berputar di tempat.
- * - Terhubung ke `shipPhysicsBridge` sehingga bisa terpental, tergores, rusak, dan tenggelam jika ditabrak.
+ * Kapal induk otonom AI (`AI-USS` / USS Enterprise CVN-65, HT #2406):
+ * - Memakai mesin fisika maritim `stepShipPhysics` yang SAMA persis dengan pemain
+ *   (inersia, arus laut, angin samping, perairan dangkal, kemudi SOLAS, dan Bow/Stern Thruster).
+ * - Saat mendekat untuk membantu (`assist` / `escort`), aktifkan Bow & Stern Thruster
+ *   dan TIDAK membunyikan klakson (horn).
+ * - Mendeteksi potensi tabrakan berbasis CPA/TCPA:
+ *   - Minta maaf lewat Radio HT jika AI yang akan menabrak.
+ *   - Marah/memperingatkan tegas lewat Radio HT jika pemain yang akan menabrak AI.
  */
 export function AiCarrierShip({ playerShipRef }: AiCarrierShipProps) {
   const aiRef = useRef<THREE.Group>(null);
   const wakeMeshRef = useRef<THREE.InstancedMesh>(null);
+  const jetMeshRef = useRef<THREE.InstancedMesh>(null);
   const { scene } = useGLTF(AI_SHIP_CONFIG.modelPath);
   const setAiShip = useGameStore((s) => s.setAiShip);
   const resetCount = useGameStore((s) => s.resetCount);
   const [damageMarks, setDamageMarks] = useState<HullDamageMark[]>([]);
 
   const initialSpawn = useMemo(() => pickInitialSpawn(), []);
-
   const aiStateRef = useRef({
     x: initialSpawn.x,
     z: initialSpawn.z,
     heading: initialSpawn.heading,
-    speed: AI_SHIP_CONFIG.cruiseSpeed * 0.9,
+    speed: AI_SHIP_CONFIG.cruiseSpeed * 0.85,
+    swaySpeed: 0,
     yawRate: 0,
+    actualThrottle: AI_SHIP_CONFIG.cruiseThrottle * 0.85,
+    rudderNormalized: 0,
+    bowActualThrust: 0,
+    sternActualThrust: 0,
     waypointX: initialSpawn.x + Math.sin(initialSpawn.heading) * 180,
     waypointZ: initialSpawn.z + Math.cos(initialSpawn.heading) * 180,
     waypointTimer: 22,
     avoiding: false,
-    avoidTurnSign: 1, // terkunci selama fase penghindaran agar tidak bolak-balik berputar
+    avoidTurnSign: 1,
     hudTimer: 0,
     heave: AI_SHIP_CONFIG.waterlineOffset,
     heaveVel: 0,
@@ -110,16 +131,21 @@ export function AiCarrierShip({ playerShipRef }: AiCarrierShipProps) {
     rollVel: 0,
     wakeCursor: 0,
     wakeAccum: 0,
+    jetCursor: 0,
+    jetAccum: 0,
     lastMarkCount: 0,
     hornTimer: 0,
     hornOn: false,
-    randomCallTimer: 48 + Math.random() * 42,
+    randomCallTimer: 52 + Math.random() * 44,
+    collisionRadioCooldown: 0,
+    collisionMsgSeed: 0,
     stopCheckCooldown: 0,
     playerWasFast: false,
-    closeGapOffset: 15.5, // ~10–20m celah lambung aman (halfBeam p + ai + 3..5u)
+    closeGapOffset: 24.5, // ~15-20m celah aman antar lambung (halfBeam p 4.1 + ai 8.2 + celah)
+    assisting: false,
+    usingThrusters: false,
   });
 
-  // Sinkronkan posisi spawn awal AI-USS ke physics bridge SEBELUM frame pertama agar tidak pernah tabrakan di (0,0)
   useLayoutEffect(() => {
     const a = aiStateRef.current;
     shipPhysicsBridge.ai.x = a.x;
@@ -128,8 +154,12 @@ export function AiCarrierShip({ playerShipRef }: AiCarrierShipProps) {
     shipPhysicsBridge.ai.vx = Math.sin(a.heading) * a.speed;
     shipPhysicsBridge.ai.vz = Math.cos(a.heading) * a.speed;
     shipPhysicsBridge.ai.speed = a.speed;
+    shipPhysicsBridge.ai.swaySpeed = 0;
+    shipPhysicsBridge.ai.bowActualThrust = 0;
+    shipPhysicsBridge.ai.sternActualThrust = 0;
     shipPhysicsBridge.spawnGraceTimer = 2.2;
     shipPhysicsBridge.aiHornActive = false;
+    shipPhysicsBridge.aiAssisting = false;
   }, []);
 
   useEffect(() => {
@@ -141,12 +171,19 @@ export function AiCarrierShip({ playerShipRef }: AiCarrierShipProps) {
     a.x = sp.x;
     a.z = sp.z;
     a.heading = sp.heading;
-    a.speed = AI_SHIP_CONFIG.cruiseSpeed * 0.9;
+    a.speed = AI_SHIP_CONFIG.cruiseSpeed * 0.85;
+    a.swaySpeed = 0;
     a.yawRate = 0;
+    a.actualThrottle = AI_SHIP_CONFIG.cruiseThrottle * 0.85;
+    a.rudderNormalized = 0;
+    a.bowActualThrust = 0;
+    a.sternActualThrust = 0;
     a.waypointX = sp.x + Math.sin(sp.heading) * 180;
     a.waypointZ = sp.z + Math.cos(sp.heading) * 180;
     a.waypointTimer = 22;
     a.avoiding = false;
+    a.assisting = false;
+    a.usingThrusters = false;
     a.heave = AI_SHIP_CONFIG.waterlineOffset;
     a.heaveVel = 0;
     a.pitch = 0;
@@ -156,6 +193,7 @@ export function AiCarrierShip({ playerShipRef }: AiCarrierShipProps) {
     a.lastMarkCount = 0;
     a.hornTimer = 0;
     a.hornOn = false;
+    a.collisionRadioCooldown = 0;
     shipPhysicsBridge.ai.x = sp.x;
     shipPhysicsBridge.ai.z = sp.z;
     shipPhysicsBridge.ai.heading = sp.heading;
@@ -173,10 +211,8 @@ export function AiCarrierShip({ playerShipRef }: AiCarrierShipProps) {
     const center = new THREE.Vector3();
     box.getSize(size);
     box.getCenter(center);
-
     const horizontalMax = Math.max(size.x, size.z, 0.001);
     const scale = AI_SHIP_CONFIG.targetLength / horizontalMax;
-
     return {
       scale,
       offset: new THREE.Vector3(-center.x, -box.min.y, -center.z),
@@ -195,13 +231,23 @@ export function AiCarrierShip({ playerShipRef }: AiCarrierShipProps) {
 
   const foamTex = useMemo(() => createFoamTex(), []);
   const dummy = useMemo(() => new THREE.Object3D(), []);
-  const alphas = useMemo(() => new Float32Array(MAX_WAKE_PATCHES), []);
+  const wakeAlphas = useMemo(() => new Float32Array(MAX_WAKE_PATCHES), []);
+  const jetAlphas = useMemo(() => new Float32Array(MAX_THRUSTER_JETS), []);
+
   const wakeGeo = useMemo(() => {
     const g = new THREE.PlaneGeometry(1, 1);
     g.rotateX(-Math.PI / 2);
-    g.setAttribute('aAlpha', new THREE.InstancedBufferAttribute(alphas, 1));
+    g.setAttribute('aAlpha', new THREE.InstancedBufferAttribute(wakeAlphas, 1));
     return g;
-  }, [alphas]);
+  }, [wakeAlphas]);
+
+  const jetGeo = useMemo(() => {
+    const g = new THREE.PlaneGeometry(1, 1);
+    g.rotateX(-Math.PI / 2);
+    g.setAttribute('aAlpha', new THREE.InstancedBufferAttribute(jetAlphas, 1));
+    return g;
+  }, [jetAlphas]);
+
   const wakeMat = useMemo(
     () =>
       new THREE.ShaderMaterial({
@@ -213,6 +259,7 @@ export function AiCarrierShip({ playerShipRef }: AiCarrierShipProps) {
       }),
     [foamTex]
   );
+
   const wakePatches = useMemo(
     () =>
       Array.from({ length: MAX_WAKE_PATCHES }, () => ({
@@ -227,37 +274,53 @@ export function AiCarrierShip({ playerShipRef }: AiCarrierShipProps) {
     []
   );
 
+  const jetPatches = useMemo(
+    () =>
+      Array.from({ length: MAX_THRUSTER_JETS }, () => ({
+        x: 0,
+        z: 0,
+        vx: 0,
+        vz: 0,
+        life: 0,
+        maxLife: 1,
+        size: 1,
+      })),
+    []
+  );
+
   useEffect(() => {
     return () => {
       wakeGeo.dispose();
+      jetGeo.dispose();
       wakeMat.dispose();
       foamTex.dispose();
     };
-  }, [wakeGeo, wakeMat, foamTex]);
+  }, [wakeGeo, jetGeo, wakeMat, foamTex]);
 
   useFrame((state, rawDelta) => {
     const dt = Math.min(rawDelta, 0.05);
     const ship = aiRef.current;
     if (!ship) return;
-
     const a = aiStateRef.current;
     const b = shipPhysicsBridge.ai;
+    const playerBody = shipPhysicsBridge.player;
     const t = state.clock.getElapsedTime();
     const player = playerShipRef.current;
-    const px = player ? player.position.x : 0;
-    const pz = player ? player.position.z : 0;
+    const px = player ? player.position.x : playerBody.x;
+    const pz = player ? player.position.z : playerBody.z;
 
-    // Sinkronisasi pemisahan kolisi & impuls dari ContainerShip
+    // 1. Sinkronisasi impuls benturan dari resolver tabrakan
     if (b.scraping) {
       a.x = b.x;
       a.z = b.z;
     }
     if (Math.abs(b.impulseX) > 0.001 || Math.abs(b.impulseZ) > 0.001) {
-      a.x += b.impulseX * dt * 2.5;
-      a.z += b.impulseZ * dt * 2.5;
       const fwd0x = Math.sin(a.heading);
       const fwd0z = Math.cos(a.heading);
-      a.speed = THREE.MathUtils.clamp(a.speed + (b.impulseX * fwd0x + b.impulseZ * fwd0z) * 0.5, 0, AI_SHIP_CONFIG.cruiseSpeed * 1.1);
+      const port0x = Math.cos(a.heading);
+      const port0z = -Math.sin(a.heading);
+      a.speed += b.impulseX * fwd0x + b.impulseZ * fwd0z;
+      a.swaySpeed += b.impulseX * port0x + b.impulseZ * port0z;
       b.impulseX = 0;
       b.impulseZ = 0;
     }
@@ -269,143 +332,135 @@ export function AiCarrierShip({ playerShipRef }: AiCarrierShipProps) {
       a.lastMarkCount = b.marks.length;
       setDamageMarks([...b.marks]);
     }
-
+    const sinkPowerFactor = b.sinking ? Math.max(0.12, 1 - b.sinkDepth / 5.5) : 1;
     if (b.sinking) {
       b.sinkDepth = Math.min(7.5, b.sinkDepth + dt * 0.36);
     }
 
-    // 1. Tentukan waypoint sesuai perintah Radio HT (patrol / kawal kiri / kanan / depan / jaga jarak)
-    const aiOrder = useGameStore.getState().aiOrder;
+    // 2. Evaluasi order Radio HT & status bantuan (merapat jika diminta / pemain berhenti mendadak)
+    const gs = useGameStore.getState();
+    const aiOrder = gs.aiOrder;
     const distToWp = Math.hypot(a.waypointX - a.x, a.waypointZ - a.z);
     const distToPlayer = Math.hypot(px - a.x, pz - a.z);
-    const pHead = shipPhysicsBridge.player.heading;
-    const pFwdX = Math.sin(pHead);
-    const pFwdZ = Math.cos(pHead);
-    const pPortX = Math.cos(pHead);
-    const pPortZ = -Math.sin(pHead);
+    const playerKnots = Math.abs(playerBody.speed) * 1.35;
+    const isEscorting =
+      aiOrder === 'escort_port' || aiOrder === 'escort_starboard' || aiOrder === 'escort_ahead';
 
-    const playerKnots = Math.abs(shipPhysicsBridge.player.speed) * 1.35;
-    const isEscorting = aiOrder === 'escort_port' || aiOrder === 'escort_starboard' || aiOrder === 'escort_ahead';
     if (playerKnots >= 4.2) a.playerWasFast = true;
     a.stopCheckCooldown = Math.max(0, a.stopCheckCooldown - dt);
-
     const playerSuddenStop = isEscorting && a.playerWasFast && playerKnots < 1.8;
-    const sideDist = playerSuddenStop ? a.closeGapOffset : 88;
+
     if (playerSuddenStop && a.stopCheckCooldown <= 0) {
       a.playerWasFast = false;
       a.stopCheckCooldown = 36;
-      a.closeGapOffset = 14.8 + Math.random() * 2.8; // 10–20m celah aman antar lambung
-      useGameStore.getState().setAiCloseEscort(true);
-      useGameStore.getState().setIncomingCall({
-        id: Date.now(),
-        reason: 'sudden_stop',
-        text: 'Container Voyage, di sini AI-USS. Kami melihat Anda berhenti mendadak, kami merapat untuk memantau. Apakah semua aman? Ganti.',
-      });
-    } else if (playerKnots >= 3.2 && useGameStore.getState().aiCloseEscort) {
-      useGameStore.getState().setAiCloseEscort(false);
-    }
-
-    if (aiOrder === 'escort_port') {
-      a.waypointX = px + pPortX * sideDist + pFwdX * (playerSuddenStop ? 4 : 26);
-      a.waypointZ = pz + pPortZ * sideDist + pFwdZ * (playerSuddenStop ? 4 : 26);
-    } else if (aiOrder === 'escort_starboard') {
-      a.waypointX = px - pPortX * sideDist + pFwdX * (playerSuddenStop ? 4 : 26);
-      a.waypointZ = pz - pPortZ * sideDist + pFwdZ * (playerSuddenStop ? 4 : 26);
-    } else if (aiOrder === 'escort_ahead') {
-      a.waypointX = px + pFwdX * (playerSuddenStop ? 68 : 125);
-      a.waypointZ = pz + pFwdZ * (playerSuddenStop ? 68 : 125);
-    }
-
-    // Panggilan radio acak yang jarang (bila sedang bermain & tidak spam)
-    const gs = useGameStore.getState();
-    if (gs.screen === 'playing' && !gs.radioOpen && !gs.incomingCall && !b.sinking) {
-      a.randomCallTimer -= dt;
-      if (a.randomCallTimer <= 0) {
-        a.randomCallTimer = 58 + Math.random() * 52; // jarang & tidak terus-terusan
-        const picks: Array<{ reason: 'random_pass' | 'random_overtake' | 'random_greet'; text: string }> = [
-          {
-            reason: 'random_pass',
-            text: 'Container Voyage, di sini AI-USS di kanal 16. Mohon konfirmasi rencana papasan lambung kiri ketemu lambung kiri. Ganti.',
-          },
-          {
-            reason: 'random_overtake',
-            text: 'Container Voyage, di sini AI-USS. Meminta izin menyalip dari sisi kanan kapal Anda dengan jarak aman. Ganti.',
-          },
-          {
-            reason: 'random_greet',
-            text: 'Container Voyage, di sini AI-USS. Sekadar memeriksa kabar pelayaran Anda, bagaimana kondisi mesin dan cuaca di anjungan? Ganti.',
-          },
-        ];
-        const chosen = picks[Math.floor(Math.random() * picks.length)];
-        gs.setIncomingCall({ id: Date.now(), reason: chosen.reason, text: chosen.text });
+      a.closeGapOffset = 22.5 + Math.random() * 4.5; // celah aman lambung-ke-lambung ~15-20m
+      gs.setAiCloseEscort(true);
+      if (!gs.incomingCall) {
+        gs.setIncomingCall({
+          id: Date.now(),
+          vesselId: 'ai-uss',
+          reason: 'sudden_stop',
+          text: 'Container Voyage, di sini AI-USS nomor dua empat nol enam. Kami melihat Anda berhenti mendadak, kami merapat memakai thruster untuk memantau. Apakah semua aman? Ganti.',
+        });
       }
-    } else if (aiOrder === 'keep_clear') {
+    } else if (playerKnots >= 3.2 && gs.aiCloseEscort) {
+      gs.setAiCloseEscort(false);
+    }
+
+    // Perbarui waypoint patroli / keep_clear
+    if (aiOrder === 'keep_clear') {
       const awayX = a.x - px;
       const awayZ = a.z - pz;
       const awayLen = Math.max(1, Math.hypot(awayX, awayZ));
       a.waypointX = px + (awayX / awayLen) * 245;
       a.waypointZ = pz + (awayZ / awayLen) * 245;
-    } else {
+    } else if (!isEscorting) {
       a.waypointTimer -= dt;
       if (distToWp < 48 || a.waypointTimer <= 0 || distToPlayer > AI_SHIP_CONFIG.patrolRadius * 1.2) {
         const wpAngle = Math.random() * Math.PI * 2;
-        const wpDist = AI_SHIP_CONFIG.avoidanceRadius * 1.25 + Math.random() * (AI_SHIP_CONFIG.patrolRadius - AI_SHIP_CONFIG.avoidanceRadius);
+        const wpDist =
+          AI_SHIP_CONFIG.avoidanceRadius * 1.25 +
+          Math.random() * (AI_SHIP_CONFIG.patrolRadius - AI_SHIP_CONFIG.avoidanceRadius);
         a.waypointX = px + Math.sin(wpAngle) * wpDist;
         a.waypointZ = pz + Math.cos(wpAngle) * wpDist;
         a.waypointTimer = 20 + Math.random() * 14;
       }
     }
 
-    // 2. Penghindaran tabrakan dengan arah belok TERKUNCI (tidak berputar di tempat!)
-    const desiredHeadingWp = Math.atan2(a.waypointX - a.x, a.waypointZ - a.z);
-    let desiredHeading = desiredHeadingWp;
-    let targetSpeed: number = b.sinking ? 1.2 : AI_SHIP_CONFIG.cruiseSpeed;
+    // 3. Hitung perintah Autopilot nyata (Throttle + Kemudi + Bow/Stern Thruster!)
+    const helm = computeAiHelmCommand({
+      order: aiOrder,
+      aiX: a.x,
+      aiZ: a.z,
+      aiHeading: a.heading,
+      aiSpeed: a.speed,
+      aiSwaySpeed: a.swaySpeed,
+      aiYawRate: a.yawRate,
+      playerX: px,
+      playerZ: pz,
+      playerHeading: playerBody.heading,
+      playerSpeed: playerBody.speed,
+      waypointX: a.waypointX,
+      waypointZ: a.waypointZ,
+      avoiding: a.avoiding,
+      avoidTurnSign: a.avoidTurnSign,
+      isAssisting: gs.aiCloseEscort,
+      sinking: b.sinking,
+      avoidanceRadius: AI_SHIP_CONFIG.avoidanceRadius,
+      cruiseThrottle: AI_SHIP_CONFIG.cruiseThrottle,
+      assistSideGap: a.closeGapOffset,
+    });
+    a.avoiding = helm.avoiding;
+    a.avoidTurnSign = helm.avoidTurnSign;
+    a.assisting = helm.isAssisting;
+    a.usingThrusters = helm.usingThrusters;
+    shipPhysicsBridge.aiAssisting = helm.suppressHorn;
 
-    const toPlayerX = px - a.x;
-    const toPlayerZ = pz - a.z;
-    const headingToPlayer = Math.atan2(toPlayerX, toPlayerZ);
-    const relToPlayer = Math.abs(wrapAngleRad(headingToPlayer - a.heading));
-
-    const needsAvoid = distToPlayer < AI_SHIP_CONFIG.avoidanceRadius && relToPlayer < Math.PI * 0.58;
-    if (needsAvoid) {
-      if (!a.avoiding) {
-        a.avoiding = true;
-        const fwdX0 = Math.sin(a.heading);
-        const fwdZ0 = Math.cos(a.heading);
-        const cross = fwdX0 * toPlayerZ - fwdZ0 * toPlayerX;
-        // Kunci arah belok selama bermanuver menghindar
-        a.avoidTurnSign = cross >= 0 ? -1 : 1;
-      }
-      // Belok menjauh sambil TETAP MELAJU ke depan
-      desiredHeading = wrapAngleRad(a.heading + a.avoidTurnSign * 0.92);
-      targetSpeed = b.sinking ? 1.0 : AI_SHIP_CONFIG.avoidSpeed;
-    } else if (distToPlayer > AI_SHIP_CONFIG.avoidanceRadius * 1.15 || relToPlayer >= Math.PI * 0.68) {
-      // Hysteresis: lepas mode avoiding hanya setelah benar-benar aman melewati pemain
-      a.avoiding = false;
-    }
-
-    // 3. Kontrol kemudi & laju maju halus kapal induk
-    const headingError = wrapAngleRad(desiredHeading - a.heading);
-    const targetYawRate = THREE.MathUtils.clamp(
-      headingError * AI_SHIP_CONFIG.turnResponsiveness,
-      -AI_SHIP_CONFIG.maxYawRate,
-      AI_SHIP_CONFIG.maxYawRate
+    // 4. Jalankan MESIN FISIKA TERPADU yang SAMA persis dengan pemain!
+    const envNow = computeEnvironmentAtTime(t);
+    const motion = {
+      x: a.x,
+      z: a.z,
+      heading: a.heading,
+      speed: a.speed,
+      swaySpeed: a.swaySpeed,
+      yawRate: a.yawRate,
+      actualThrottle: a.actualThrottle,
+      rudderNormalized: a.rudderNormalized,
+      bowActualThrust: a.bowActualThrust,
+      sternActualThrust: a.sternActualThrust,
+    };
+    const step = stepShipPhysics(
+      motion,
+      {
+        throttleTarget: helm.throttleTarget,
+        wheelTarget: helm.wheelTarget,
+        bowThrustTarget: helm.bowThrustTarget,
+        sternThrustTarget: helm.sternThrustTarget,
+        sinkPowerFactor,
+        allowCurrentRudderHang: false,
+      },
+      AI_PHYSICS_PARAMS,
+      envNow,
+      dt,
+      t,
+      sampleSeaDepth(a.x, a.z)
     );
-    a.yawRate = THREE.MathUtils.lerp(a.yawRate, targetYawRate, dt * 1.2);
-    a.heading = wrapAngleRad(a.heading + a.yawRate * dt);
-    a.speed = THREE.MathUtils.lerp(a.speed, targetSpeed, dt * 0.45);
 
-    const fwdX = Math.sin(a.heading);
-    const fwdZ = Math.cos(a.heading);
-    const portX = Math.cos(a.heading);
-    const portZ = -Math.sin(a.heading);
+    a.x = motion.x;
+    a.z = motion.z;
+    a.heading = motion.heading;
+    a.speed = motion.speed;
+    a.swaySpeed = motion.swaySpeed;
+    a.yawRate = motion.yawRate;
+    a.actualThrottle = motion.actualThrottle;
+    a.rudderNormalized = motion.rudderNormalized;
+    a.bowActualThrust = motion.bowActualThrust;
+    a.sternActualThrust = motion.sternActualThrust;
 
-    const vx = fwdX * a.speed;
-    const vz = fwdZ * a.speed;
-    a.x += vx * dt;
-    a.z += vz * dt;
+    const { vx, vz, fwdX, fwdZ, portX, portZ } = step;
 
-    // Publikasikan state ke bridge kolisi & shader air
+    // Publikasikan state AI ke physics bridge
     b.x = a.x;
     b.z = a.z;
     b.vx = vx;
@@ -413,25 +468,89 @@ export function AiCarrierShip({ playerShipRef }: AiCarrierShipProps) {
     b.heading = a.heading;
     b.yawRate = a.yawRate;
     b.speed = a.speed;
+    b.swaySpeed = a.swaySpeed;
+    b.bowActualThrust = a.bowActualThrust;
+    b.sternActualThrust = a.sternActualThrust;
 
-    // 4. Daya apung 6-titik sinkron dengan ombak laut
+    // 5. Deteksi peringatan tabrakan CPA/TCPA => Minta maaf vs Marah lewat Radio HT!
+    a.collisionRadioCooldown = Math.max(0, a.collisionRadioCooldown - dt);
+    if (gs.screen === 'playing' && !b.sinking && shipPhysicsBridge.spawnGraceTimer <= 0) {
+      const col = evaluateCollisionWarning(
+        {
+          x: px,
+          z: pz,
+          vx: playerBody.vx,
+          vz: playerBody.vz,
+          halfLen: playerBody.halfLen,
+          halfBeam: playerBody.halfBeam,
+        },
+        {
+          x: a.x,
+          z: a.z,
+          vx,
+          vz,
+          halfLen: b.halfLen,
+          halfBeam: b.halfBeam,
+        },
+        { isAssisting: helm.suppressHorn }
+      );
+
+      if (col.risk && col.fault !== 'none' && a.collisionRadioCooldown <= 0) {
+        a.collisionRadioCooldown = 24;
+        const msg = pickCollisionMessage(col.fault, a.collisionMsgSeed++);
+        gs.setIncomingCall({
+          id: Date.now(),
+          vesselId: 'ai-uss',
+          reason: col.fault === 'ai_at_fault' ? 'collision_apology' : 'collision_angry',
+          text: msg,
+          urgent: true,
+        });
+      }
+    }
+
+    // Panggilan radio acak jarang (tidak ganggu saat ada panggilan masuk atau tabrakan)
+    if (gs.screen === 'playing' && !gs.radioOpen && !gs.incomingCall && !b.sinking && !helm.suppressHorn) {
+      a.randomCallTimer -= dt;
+      if (a.randomCallTimer <= 0) {
+        a.randomCallTimer = 62 + Math.random() * 50;
+        const picks: Array<{ reason: 'random_pass' | 'random_overtake' | 'random_greet'; text: string }> = [
+          {
+            reason: 'random_pass',
+            text: 'Container Voyage, di sini AI-USS di kanal nol enam. Mohon konfirmasi rencana papasan lambung kiri ketemu lambung kiri. Ganti.',
+          },
+          {
+            reason: 'random_overtake',
+            text: 'Container Voyage, di sini AI-USS. Meminta izin menyalip dari sisi kanan kapal Anda dengan jarak aman. Ganti.',
+          },
+          {
+            reason: 'random_greet',
+            text: 'Container Voyage, di sini AI-USS. Bagaimana kondisi mesin dan cuaca di anjungan Anda? Ganti.',
+          },
+        ];
+        const chosen = picks[Math.floor(Math.random() * picks.length)];
+        gs.setIncomingCall({ id: Date.now(), vesselId: 'ai-uss', reason: chosen.reason, text: chosen.text });
+      }
+    }
+
+    // 6. Daya apung 6-titik sinkron ombak laut
     const halfLen = AI_SHIP_CONFIG.targetLength * 0.36;
     const halfBeam = AI_SHIP_CONFIG.halfBeam * 0.72;
     const hBowP = sampleOceanHeight(a.x + fwdX * halfLen + portX * halfBeam, a.z + fwdZ * halfLen + portZ * halfBeam, t);
     const hBowS = sampleOceanHeight(a.x + fwdX * halfLen - portX * halfBeam, a.z + fwdZ * halfLen - portZ * halfBeam, t);
     const hSternP = sampleOceanHeight(a.x - fwdX * halfLen + portX * halfBeam, a.z - fwdZ * halfLen + portZ * halfBeam, t);
     const hSternS = sampleOceanHeight(a.x - fwdX * halfLen - portX * halfBeam, a.z - fwdZ * halfLen - portZ * halfBeam, t);
-
     const avgH = (hBowP + hBowS + hSternP + hSternS) * 0.25;
     const avgBow = (hBowP + hBowS) * 0.5;
     const avgStern = (hSternP + hSternS) * 0.5;
     const avgPort = (hBowP + hSternP) * 0.5;
     const avgStbd = (hBowS + hSternS) * 0.5;
-
     const targetHeave = avgH * 0.72 + AI_SHIP_CONFIG.waterlineOffset - b.sinkDepth;
     const targetPitch = THREE.MathUtils.clamp(Math.atan2(avgStern - avgBow, halfLen * 2) * 0.85, -0.1, 0.1);
-    const targetRoll = THREE.MathUtils.clamp(Math.atan2(avgPort - avgStbd, halfBeam * 2) * 0.75 + b.listAngle, -0.26, 0.26);
-
+    const targetRoll = THREE.MathUtils.clamp(
+      Math.atan2(avgPort - avgStbd, halfBeam * 2) * 0.75 + step.rawTurnRollRad + b.listAngle,
+      -0.26,
+      0.26
+    );
     a.heaveVel += ((targetHeave - a.heave) * 12 - a.heaveVel * 4.6) * dt;
     a.heave += a.heaveVel * dt;
     a.pitchVel += ((targetPitch - a.pitch) * 10 - a.pitchVel * 4.2) * dt;
@@ -443,11 +562,11 @@ export function AiCarrierShip({ playerShipRef }: AiCarrierShipProps) {
     ship.rotation.order = 'YXZ';
     ship.rotation.set(a.pitch, a.heading, a.roll);
 
-    // 5. Jejak buih kapal induk
+    // 7. Jejak buih buritan AI
     const wakeMesh = wakeMeshRef.current;
     if (wakeMesh) {
       a.wakeAccum += dt;
-      if (a.wakeAccum >= 0.14 && a.speed > 0.5) {
+      if (a.wakeAccum >= 0.14 && Math.abs(a.speed) > 0.5) {
         a.wakeAccum = 0;
         const p = wakePatches[a.wakeCursor];
         a.wakeCursor = (a.wakeCursor + 1) % MAX_WAKE_PATCHES;
@@ -459,12 +578,11 @@ export function AiCarrierShip({ playerShipRef }: AiCarrierShipProps) {
         p.w = 6.2;
         p.l = 8.5;
       }
-
       const alphaAttr = wakeGeo.getAttribute('aAlpha') as THREE.InstancedBufferAttribute;
       for (let i = 0; i < MAX_WAKE_PATCHES; i++) {
         const wp = wakePatches[i];
         if (wp.life <= 0) {
-          alphas[i] = 0;
+          wakeAlphas[i] = 0;
           dummy.position.set(0, -100, 0);
           dummy.scale.set(0.001, 0.001, 0.001);
           dummy.updateMatrix();
@@ -479,46 +597,110 @@ export function AiCarrierShip({ playerShipRef }: AiCarrierShipProps) {
         dummy.scale.set(wp.w * (1 + age * 1.4), 1, wp.l * (1 + age * 1.2));
         dummy.updateMatrix();
         wakeMesh.setMatrixAt(i, dummy.matrix);
-        alphas[i] = 0.34 * Math.sin(Math.min(1, age * 4) * Math.PI * 0.5) * Math.pow(1 - age, 1.3);
+        wakeAlphas[i] = 0.34 * Math.sin(Math.min(1, age * 4) * Math.PI * 0.5) * Math.pow(1 - age, 1.3);
       }
       wakeMesh.instanceMatrix.needsUpdate = true;
       alphaAttr.needsUpdate = true;
     }
 
-    // 5b. Klakson peringatan AI-USS (anti-spam: HANYA berbunyi bila hampir tabrakan ~<20m antar lambung)
+    // 7b. Semprotan buih visual Bow & Stern Thruster AI-USS!
+    const jetMesh = jetMeshRef.current;
+    if (jetMesh) {
+      const emitAiJet = (longOffset: number, thrust: number) => {
+        if (Math.abs(thrust) < 0.05) return;
+        // Hukum III Newton: thrust positif (+X starboard push) menyembur ke kiri (+port) atau sebaliknya
+        const jetDir = thrust > 0 ? 1 : -1;
+        const sideOffset = jetDir * (AI_SHIP_CONFIG.halfBeam * 0.92);
+        const jp = jetPatches[a.jetCursor];
+        a.jetCursor = (a.jetCursor + 1) % MAX_THRUSTER_JETS;
+        jp.x = a.x + fwdX * longOffset + portX * sideOffset;
+        jp.z = a.z + fwdZ * longOffset + portZ * sideOffset;
+        const jetSpeed = 6.5 + Math.abs(thrust) * 11.5;
+        jp.vx = portX * jetDir * jetSpeed;
+        jp.vz = portZ * jetDir * jetSpeed;
+        jp.life = 1.65;
+        jp.maxLife = 1.65;
+        jp.size = 2.6 + Math.abs(thrust) * 3.4;
+      };
+
+      if (Math.abs(a.bowActualThrust) > 0.05 || Math.abs(a.sternActualThrust) > 0.05) {
+        a.jetAccum += dt;
+        while (a.jetAccum >= 0.06) {
+          a.jetAccum -= 0.06;
+          emitAiJet(AI_SHIP_CONFIG.targetLength * 0.34, a.bowActualThrust);
+          emitAiJet(-AI_SHIP_CONFIG.targetLength * 0.34, a.sternActualThrust);
+        }
+      } else {
+        a.jetAccum = 0;
+      }
+
+      const jAlphaAttr = jetGeo.getAttribute('aAlpha') as THREE.InstancedBufferAttribute;
+      for (let i = 0; i < MAX_THRUSTER_JETS; i++) {
+        const jp = jetPatches[i];
+        if (jp.life <= 0) {
+          jetAlphas[i] = 0;
+          dummy.position.set(0, -100, 0);
+          dummy.scale.set(0.001, 0.001, 0.001);
+          dummy.updateMatrix();
+          jetMesh.setMatrixAt(i, dummy.matrix);
+          continue;
+        }
+        jp.life -= dt;
+        jp.x += jp.vx * dt;
+        jp.z += jp.vz * dt;
+        jp.vx *= Math.max(0, 1 - dt * 1.4);
+        jp.vz *= Math.max(0, 1 - dt * 1.4);
+        const age = 1 - Math.max(0, jp.life) / jp.maxLife;
+        const jy = sampleOceanHeight(jp.x, jp.z, t) + 0.14;
+        const s = jp.size * (1 + age * 1.35);
+        dummy.position.set(jp.x, jy, jp.z);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.set(s, 1, s);
+        dummy.updateMatrix();
+        jetMesh.setMatrixAt(i, dummy.matrix);
+        jetAlphas[i] = 0.56 * Math.pow(1 - age, 1.15);
+      }
+      jetMesh.instanceMatrix.needsUpdate = true;
+      jAlphaAttr.needsUpdate = true;
+    }
+
+    // 8. Klakson peringatan AI-USS (MATI TOTAL bila sedang mendekat untuk membantu!)
     const aiCamDist = state.camera.position.distanceTo(ship.position);
     shipPhysicsBridge.aiHornDistance = aiCamDist;
-    const dangerDist = 62; // ~20m celah aman antar lambung
-    const clearDist = 72;
-    const closingVel =
-      ((shipPhysicsBridge.player.vx - Math.sin(a.heading) * a.speed) * (a.x - px) +
-        (shipPhysicsBridge.player.vz - Math.cos(a.heading) * a.speed) * (a.z - pz)) /
-      Math.max(1, distToPlayer);
-    const isImminent = distToPlayer < dangerDist && closingVel > 0.3;
-
-    if (distToPlayer > clearDist) {
+    if (helm.suppressHorn) {
       a.hornOn = false;
-      a.hornTimer = Math.max(0, a.hornTimer - dt);
       shipPhysicsBridge.aiHornActive = false;
-    } else if (a.hornOn) {
-      a.hornTimer -= dt;
-      if (a.hornTimer <= 0) {
-        a.hornOn = false;
-        a.hornTimer = 11.5; // cooldown agar tidak spam saat mengawal berdekatan
-      }
-      shipPhysicsBridge.aiHornActive = a.hornOn;
     } else {
-      a.hornTimer = Math.max(0, a.hornTimer - dt);
-      if (isImminent && a.hornTimer <= 0) {
-        a.hornOn = true;
-        a.hornTimer = 2.6;
-        shipPhysicsBridge.aiHornActive = true;
-      } else {
+      const dangerDist = 62;
+      const clearDist = 72;
+      const closingVel =
+        ((playerBody.vx - vx) * (a.x - px) + (playerBody.vz - vz) * (a.z - pz)) /
+        Math.max(1, distToPlayer);
+      const isImminent = distToPlayer < dangerDist && closingVel > 0.45;
+      if (distToPlayer > clearDist) {
+        a.hornOn = false;
+        a.hornTimer = Math.max(0, a.hornTimer - dt);
         shipPhysicsBridge.aiHornActive = false;
+      } else if (a.hornOn) {
+        a.hornTimer -= dt;
+        if (a.hornTimer <= 0) {
+          a.hornOn = false;
+          a.hornTimer = 11.5;
+        }
+        shipPhysicsBridge.aiHornActive = a.hornOn;
+      } else {
+        a.hornTimer = Math.max(0, a.hornTimer - dt);
+        if (isImminent && a.hornTimer <= 0) {
+          a.hornOn = true;
+          a.hornTimer = 2.6;
+          shipPhysicsBridge.aiHornActive = true;
+        } else {
+          shipPhysicsBridge.aiHornActive = false;
+        }
       }
     }
 
-    // 6. Telemetri AI-USS ke radar
+    // 9. Telemetri AI-USS ke radar & store
     a.hudTimer += dt;
     if (a.hudTimer >= 0.12) {
       a.hudTimer = 0;
@@ -529,13 +711,18 @@ export function AiCarrierShip({ playerShipRef }: AiCarrierShipProps) {
       const headingDeg = ((-THREE.MathUtils.radToDeg(a.heading) % 360) + 360) % 360;
       setAiShip({
         name: AI_SHIP_CONFIG.name,
+        htNumber: AI_SHIP_CONFIG.htNumber,
         posX: a.x,
         posZ: a.z,
         headingDeg,
-        speedKnots: a.speed * AI_SHIP_CONFIG.speedToKnots,
+        speedKnots: Math.hypot(vx, vz) * AI_SHIP_CONFIG.speedToKnots,
         distanceMeters,
         bearingDeg,
         avoiding: a.avoiding,
+        assisting: a.assisting,
+        usingThrusters: a.usingThrusters,
+        bowActualThrust: a.bowActualThrust,
+        sternActualThrust: a.sternActualThrust,
         hullDamagePct: b.damagePct,
         sinking: b.sinking,
       });
@@ -556,7 +743,6 @@ export function AiCarrierShip({ playerShipRef }: AiCarrierShipProps) {
             </group>
           </group>
         </group>
-
         {damageMarks.map((m, idx) => (
           <mesh
             key={`${idx}-${m.lz.toFixed(1)}`}
@@ -574,12 +760,17 @@ export function AiCarrierShip({ playerShipRef }: AiCarrierShipProps) {
           </mesh>
         ))}
       </group>
-
       <instancedMesh
         ref={wakeMeshRef}
         args={[wakeGeo, wakeMat, MAX_WAKE_PATCHES]}
         frustumCulled={false}
         renderOrder={1}
+      />
+      <instancedMesh
+        ref={jetMeshRef}
+        args={[jetGeo, wakeMat, MAX_THRUSTER_JETS]}
+        frustumCulled={false}
+        renderOrder={2}
       />
     </>
   );

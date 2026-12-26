@@ -30,31 +30,54 @@ export interface AudioSettings {
 export interface RadioMessage {
   id: number;
   sender: 'player' | 'ai' | 'system';
+  senderLabel?: string;
   text: string;
   time: string;
-  decision?: 'accepted' | 'rejected' | 'info';
+  decision?: 'accepted' | 'rejected' | 'info' | 'warning';
+}
+
+export type IncomingCallReason =
+  | 'random_pass'
+  | 'random_overtake'
+  | 'random_greet'
+  | 'sudden_stop'
+  | 'collision_apology'
+  | 'collision_angry';
+
+export interface IncomingRadioCall {
+  id: number;
+  vesselId: string;
+  reason: IncomingCallReason;
+  text: string;
+  urgent?: boolean;
+}
+
+export interface RadioSessionState {
+  channel: string;
+  connected: boolean;
+  messages: RadioMessage[];
 }
 
 export interface PhysicsCalcSnapshot {
-  uMs: number;          // surge relatif terhadap air (m/s)
-  vMs: number;          // sway relatif terhadap air (m/s)
-  uwMs: number;         // komponen angin relatif surge (m/s)
-  vwMs: number;         // komponen angin relatif sway (m/s)
-  rhoWater: number;     // massa jenis air laut (kg/m³)
-  cdWaterSurge: number; // koefisien hambatan surge air
-  areaWaterSurge: number; // luas penampang depan bawah air (m²)
-  cdWaterSway: number;  // koefisien hambatan sway air
-  areaWaterSway: number;  // luas lambung samping bawah air (m²)
-  rhoAir: number;       // massa jenis udara (kg/m³)
-  cdWindSurge: number;  // koefisien hambatan angin depan
-  areaWindSurge: number;  // luas penampang depan atas air (m²)
-  cdWindSway: number;   // koefisien hambatan angin samping
-  areaWindSway: number;   // luas dinding kontainer samping (m²)
-  windLeverArmM: number;  // lengan torsi angin (m)
-  kYawQuad: number;     // koefisien redaman kuadratik yaw
-  kYawLin: number;      // koefisien redaman linear yaw
-  omegaZRad: number;    // kecepatan sudut yaw ωz (rad/s)
-  tauAirZ: number;      // torsi redaman rotasi τ_air,z
+  uMs: number;
+  vMs: number;
+  uwMs: number;
+  vwMs: number;
+  rhoWater: number;
+  cdWaterSurge: number;
+  areaWaterSurge: number;
+  cdWaterSway: number;
+  areaWaterSway: number;
+  rhoAir: number;
+  cdWindSurge: number;
+  areaWindSurge: number;
+  cdWindSway: number;
+  areaWindSway: number;
+  windLeverArmM: number;
+  kYawQuad: number;
+  kYawLin: number;
+  omegaZRad: number;
+  tauAirZ: number;
   fWaterSurgeKN: number;
   fWaterSwayKN: number;
   fWindSurgeKN: number;
@@ -75,13 +98,13 @@ export interface PhysicsCalcSnapshot {
 
 export interface ShipTelemetry {
   speedUnits: number;
-  speedKnots: number;   // STW (Speed Through Water) dalam knots
-  sogKnots: number;     // SOG (Speed Over Ground) dalam knots
+  speedKnots: number;
+  sogKnots: number;
   speedMs: number;
   headingDeg: number;
-  cogDeg: number;       // Course Over Ground (arah gerak aktual)
+  cogDeg: number;
   driftAngleDeg: number;
-  rotDegPerMin: number; // Rate of Turn (°/menit)
+  rotDegPerMin: number;
   yawRateRad: number;
   heelDeg: number;
   depthMeters: number;
@@ -108,6 +131,7 @@ export interface ShipTelemetry {
 
 export interface AiShipTelemetry {
   name: string;
+  htNumber: string;
   posX: number;
   posZ: number;
   headingDeg: number;
@@ -115,6 +139,10 @@ export interface AiShipTelemetry {
   distanceMeters: number;
   bearingDeg: number;
   avoiding: boolean;
+  assisting: boolean;
+  usingThrusters: boolean;
+  bowActualThrust: number;
+  sternActualThrust: number;
   hullDamagePct: number;
   sinking: boolean;
 }

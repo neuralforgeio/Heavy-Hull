@@ -16,12 +16,15 @@ export interface LiveShipPhysics {
   heading: number;
   yawRate: number;
   speed: number;
+  swaySpeed: number;
+  bowActualThrust: number;
+  sternActualThrust: number;
   halfLen: number;
   halfBeam: number;
   mass: number;
   damagePct: number;
   sinkDepth: number;
-  listAngle: number; // miring permanen ke sisi bocor saat tenggelam
+  listAngle: number;
   sinking: boolean;
   scraping: boolean;
   impulseX: number;
@@ -41,6 +44,9 @@ function createDefaultBody(halfLen: number, halfBeam: number, mass: number): Liv
     heading: 0,
     yawRate: 0,
     speed: 0,
+    swaySpeed: 0,
+    bowActualThrust: 0,
+    sternActualThrust: 0,
     halfLen,
     halfBeam,
     mass,
@@ -60,8 +66,7 @@ function createDefaultBody(halfLen: number, halfBeam: number, mass: number): Liv
 
 /**
  * Jembatan fisika real-time antar kapal (zero React re-render overhead):
- * - Dipakai oleh ContainerShip, AiCarrierShip, dan InfiniteOcean (gelombang displacement).
- * - Menyimpan jejak tabrakan, gesekan, kerusakan lambung, dan status tenggelam.
+ * - Dipakai oleh ContainerShip, AiCarrierShip, InfiniteOcean, dan useShipAudio.
  */
 const defaultAi = createDefaultBody(29, 7.6, 90000);
 defaultAi.x = 240;
@@ -74,6 +79,7 @@ export const shipPhysicsBridge = {
   spawnGraceTimer: 2.2,
   aiHornActive: false,
   aiHornDistance: 240,
+  aiAssisting: false,
   lastContactX: 0,
   lastContactZ: 0,
   lastContactTimer: 0,
@@ -83,6 +89,10 @@ export const shipPhysicsBridge = {
 export function resetShipBridgeBody(body: LiveShipPhysics) {
   shipPhysicsBridge.spawnGraceTimer = 2.2;
   shipPhysicsBridge.aiHornActive = false;
+  shipPhysicsBridge.aiAssisting = false;
+  body.swaySpeed = 0;
+  body.bowActualThrust = 0;
+  body.sternActualThrust = 0;
   body.damagePct = 0;
   body.sinkDepth = 0;
   body.listAngle = 0;

@@ -7,6 +7,7 @@ import { SHIP_CONFIG } from '../config/shipConfig';
 import { useShipControls } from '../hooks/useShipControls';
 import { useGameStore } from '../store/useGameStore';
 import { resetShipBridgeBody, shipPhysicsBridge } from './shipPhysicsBridge';
+import { computeEnvironmentAtTime, createBaseShipParams, stepShipPhysics } from './shipPhysicsCore';
 import type { HullDamageMark } from './shipPhysicsBridge';
 
 interface ContainerShipProps {
@@ -401,7 +402,6 @@ export function ContainerShip({ shipRef }: ContainerShipProps) {
     const p = physicsRef.current;
     const b = shipPhysicsBridge.player;
     const cfg = SHIP_CONFIG.physics;
-    const env = cfg.environment;
     const buoy = cfg.buoyancy;
     const store = useGameStore.getState();
     const t = state.clock.getElapsedTime();
@@ -443,50 +443,17 @@ export function ContainerShip({ shipRef }: ContainerShipProps) {
     }
 
     const rawTargetThrottle = useGameStore.getState().throttleTarget;
-    const targetThrottle = rawTargetThrottle * sinkPowerFactor;
-    p.actualThrottle = THREE.MathUtils.lerp(p.actualThrottle, targetThrottle, dt * 0.65);
+    void sinkPowerFactor;
+    // actualThrottle diupdate di stepShipPhysics
 
     // 2. Kontrol keyboard Q/E (BOW) & F/G (STERN)
     const bowKeyDelta = (kb.bowRight ? 1 : 0) - (kb.bowLeft ? 1 : 0);
     const sternKeyDelta = (kb.sternRight ? 1 : 0) - (kb.sternLeft ? 1 : 0);
     if (bowKeyDelta !== 0) store.nudgeBowThrust(bowKeyDelta * cfg.thrusterKeyRate * dt);
     if (sternKeyDelta !== 0) store.nudgeSternThrust(sternKeyDelta * cfg.thrusterKeyRate * dt);
-
     const latestStore = useGameStore.getState();
-    p.bowActualThrust = THREE.MathUtils.lerp(p.bowActualThrust, latestStore.bowThrust * sinkPowerFactor, Math.min(1, dt * cfg.thrusterSpoolRate));
-    p.sternActualThrust = THREE.MathUtils.lerp(p.sternActualThrust, latestStore.sternThrust * sinkPowerFactor, Math.min(1, dt * cfg.thrusterSpoolRate));
-    if (Math.abs(latestStore.bowThrust) < 0.001 && Math.abs(p.bowActualThrust) < 0.004) p.bowActualThrust = 0;
-    if (Math.abs(latestStore.sternThrust) < 0.001 && Math.abs(p.sternActualThrust) < 0.004) p.sternActualThrust = 0;
 
-    // 3. Kecepatan dasar & efek perairan dangkal
-    const depthMeters = sampleSeaDepth(ship.position.x, ship.position.z);
-    const shallowFactor = depthMeters < 32 ? 0.78 + ((depthMeters - 18) / 14) * 0.22 : 1.0;
-
-    const targetSpeed =
-      p.actualThrottle >= 0
-        ? p.actualThrottle * cfg.maxForwardSpeed * shallowFactor
-        : p.actualThrottle * cfg.maxReverseSpeed * shallowFactor;
-
-    if (Math.abs(targetThrottle) > 0.015) {
-      p.speed = THREE.MathUtils.lerp(p.speed, targetSpeed, Math.min(1, dt * cfg.speedResponse));
-    } else {
-      const dragFactor = Math.max(0, 1 - cfg.waterDrag * dt);
-      p.speed *= dragFactor;
-      if (Math.abs(p.speed) < 0.025) p.speed = 0;
-    }
-
-    // 4. Vektor sumbu lokal kapal, arus laut, dan angin (dipakai juga untuk beban hidrodinamika kemudi)
-    const windSpeedMs = env.windBaseSpeedMs + Math.sin(t * 0.14) * 1.1;
-    const windDirRad = env.windDirRad + Math.sin(t * 0.05) * 0.22;
-    const currentSpeedUnits = env.currentSpeedUnits;
-    const currentDirRad = env.currentDirRad;
-
-    const fwdX = Math.sin(p.heading);
-    const fwdZ = Math.cos(p.heading);
-    const portX = Math.cos(p.heading);
-    const portZ = -Math.sin(p.heading);
-
-    // 4b. Helm Order (hold-position default realistis) & laju mesin kemudi SOLAS (~3.2°/dtk)
+    // 3. Kemudi keyboard (A/D) / hold-position SOLAS
     const kbRudder = (kb.left ? 1 : 0) - (kb.right ? 1 : 0);
     if (kbRudder !== 0) {
       store.setWheelTarget(THREE.MathUtils.clamp(latestStore.wheelTarget + kbRudder * 0.42 * dt, -1, 1));
@@ -503,81 +470,70 @@ export function ContainerShip({ shipRef }: ContainerShipProps) {
       store.setWheelTarget(next);
     }
 
-    const desiredRudder = useGameStore.getState().wheelTarget;
-    // Hambatan arus silang pada daun kemudi: saat arus deras menekan sisi berlawanan,
-    // gerak kembali ke 0° melambat dan bisa tertahan tipis beberapa persen.
-    const crossCurr = Math.sin(currentDirRad) * portX + Math.cos(currentDirRad) * portZ;
-    const currLoad = Math.min(1, Math.abs(crossCurr) * currentSpeedUnits * 2.1);
-    const solasRate = 0.135; // ~4.7°/dtk (terasa berat & mekanis sesuai SOLAS)
-    const isReturning = Math.abs(desiredRudder) < Math.abs(p.rudderNormalized);
-    const currentPenalty = isReturning ? 1 - currLoad * 0.45 : 1;
-    const maxStep = Math.max(0.05, solasRate * currentPenalty) * dt;
-
-    // Jika perintah tepat 0° namun arus silang kuat, kemudi sesekali menyangkut tipis (1–3%)
-    let effectiveDesired = desiredRudder;
-    if (Math.abs(desiredRudder) < 0.005 && currLoad > 0.35 && Math.abs(p.speed) > 0.6) {
-      const hangSign = crossCurr >= 0 ? 1 : -1;
-      const hangMag = 0.012 + Math.abs(Math.sin(t * 0.65)) * 0.018 * currLoad;
-      effectiveDesired = hangSign * hangMag;
-    }
-
-    p.rudderNormalized = THREE.MathUtils.clamp(
-      p.rudderNormalized + THREE.MathUtils.clamp(effectiveDesired - p.rudderNormalized, -maxStep, maxStep),
-      -1,
-      1
+    // 4. Jalankan mesin fisika kapal terpadu (identik antara Player & AI)
+    const playerParams = createBaseShipParams(cfg.massTonnes);
+    const envNow = computeEnvironmentAtTime(t);
+    const motion = {
+      x: ship.position.x,
+      z: ship.position.z,
+      heading: p.heading,
+      speed: p.speed,
+      swaySpeed: p.swaySpeed,
+      yawRate: p.yawRate,
+      actualThrottle: p.actualThrottle,
+      rudderNormalized: p.rudderNormalized,
+      bowActualThrust: p.bowActualThrust,
+      sternActualThrust: p.sternActualThrust,
+    };
+    const step = stepShipPhysics(
+      motion,
+      {
+        throttleTarget: rawTargetThrottle,
+        wheelTarget: useGameStore.getState().wheelTarget,
+        bowThrustTarget: latestStore.bowThrust,
+        sternThrustTarget: latestStore.sternThrust,
+        sinkPowerFactor,
+        allowCurrentRudderHang: true,
+      },
+      playerParams,
+      envNow,
+      dt,
+      t,
+      sampleSeaDepth(ship.position.x, ship.position.z)
     );
+    ship.position.x = motion.x;
+    ship.position.z = motion.z;
+    p.heading = motion.heading;
+    p.speed = motion.speed;
+    p.swaySpeed = motion.swaySpeed;
+    p.yawRate = motion.yawRate;
+    p.actualThrottle = motion.actualThrottle;
+    p.rudderNormalized = motion.rudderNormalized;
+    p.bowActualThrust = motion.bowActualThrust;
+    p.sternActualThrust = motion.sternActualThrust;
 
-    const currVx = Math.sin(currentDirRad) * currentSpeedUnits;
-    const currVz = Math.cos(currentDirRad) * currentSpeedUnits;
-
-    // Angin bertiup MENUJU kebalikan arah datang
-    const windPushX = -Math.sin(windDirRad) * windSpeedMs;
-    const windPushZ = -Math.cos(windDirRad) * windSpeedMs;
-    const crossWindOnPort = windPushX * portX + windPushZ * portZ;
-    const surgeWind = windPushX * fwdX + windPushZ * fwdZ;
-
-    // 6. Torsi belok (kunci penuh jika kecepatan 0 & mesin diam) + efek weathercock angin kecil
-    const effectiveRudder = Math.abs(p.rudderNormalized) < 0.015 ? 0 : p.rudderNormalized;
-    const rudderAngle = effectiveRudder * cfg.maxRudderAngleRad;
-    const propWashFlow = Math.abs(p.actualThrottle) * cfg.propWashFactor;
-    const absFlow = Math.abs(p.speed) + propWashFlow;
-    const flowDir = Math.abs(p.speed) > 0.08 ? (p.speed >= 0 ? 1 : -1) : p.actualThrottle >= 0 ? 1 : -1;
-
-    const rudderTorque = absFlow > 0.02 ? cfg.rudderTorque * shallowFactor * absFlow * Math.sin(rudderAngle) * flowDir : 0;
-    const thrusterNetYaw = p.sternActualThrust - p.bowActualThrust;
-    const thrusterTorque = thrusterNetYaw * cfg.thrusterYawTorque;
-    const isCourseKeeping = effectiveRudder === 0 && Math.abs(thrusterNetYaw) < 0.03;
-    const extraCenterDamping = isCourseKeeping ? 14.0 * p.yawRate : 0;
-    const dampingTorque = cfg.yawLinearDamping * p.yawRate + cfg.yawQuadDamping * p.yawRate * Math.abs(p.yawRate) + extraCenterDamping;
-
-    const yawAccel = (rudderTorque + thrusterTorque - dampingTorque) / cfg.yawInertia;
-    p.yawRate = THREE.MathUtils.clamp(p.yawRate + yawAccel * dt, -0.11, 0.11);
-    if (isCourseKeeping && Math.abs(p.yawRate) < 0.0012) {
-      p.yawRate = 0;
-    }
-
-    const prevHeading = p.heading;
-    p.heading += p.yawRate * dt;
-    const dHeading = p.heading - prevHeading;
-
-    // 7. Drift / sway & kecepatan dunia
-    const massScale = 65000 / cfg.massTonnes;
-    const centrifugalAccel = p.speed * p.yawRate;
-    const thrusterLateralAccel = -(p.bowActualThrust + p.sternActualThrust) * cfg.thrusterLateralAccel * massScale;
-    const windLateralAccel = crossWindOnPort * env.windLeewayFactor;
-
-    const swayAccel = -centrifugalAccel * cfg.swayCoupling + thrusterLateralAccel + windLateralAccel;
-    p.swaySpeed += (swayAccel - cfg.swayDamping * p.swaySpeed) * dt;
-
-    const hasMotion = Math.abs(p.speed) > 0.01 || Math.abs(p.bowActualThrust) > 0.01 || Math.abs(p.sternActualThrust) > 0.01;
-    const currFactor = hasMotion ? 1.0 : 0.35;
-
-    const vx = fwdX * p.speed + portX * p.swaySpeed + currVx * currFactor;
-    const vz = fwdZ * p.speed + portZ * p.swaySpeed + currVz * currFactor;
-    const pivotDrift = -dHeading * cfg.pivotOffsetAhead;
-
-    ship.position.x += vx * dt + portX * pivotDrift;
-    ship.position.z += vz * dt + portZ * pivotDrift;
+    const {
+      vx,
+      vz,
+      fwdX,
+      fwdZ,
+      portX,
+      portZ,
+      currVx,
+      currVz,
+      windSpeedMs,
+      windDirRad,
+      surgeWind,
+      crossWindOnPort,
+      depthMeters,
+      rudderAngle,
+      centrifugalAccel,
+      rudderTorque,
+      thrusterTorque,
+      dampingTorque,
+    } = step;
+    const currentSpeedUnits = envNow.currentSpeedUnits;
+    const currentDirRad = envNow.currentDirRad;
 
     b.x = ship.position.x;
     b.z = ship.position.z;
@@ -586,7 +542,9 @@ export function ContainerShip({ shipRef }: ContainerShipProps) {
     b.heading = p.heading;
     b.yawRate = p.yawRate;
     b.speed = p.speed;
-
+    b.swaySpeed = p.swaySpeed;
+    b.bowActualThrust = p.bowActualThrust;
+    b.sternActualThrust = p.sternActualThrust;
     resolveShipCollision(dt);
 
     ship.position.x = b.x;

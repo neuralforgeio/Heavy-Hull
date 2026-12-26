@@ -59,6 +59,7 @@ export function HudOverlay() {
   const setTutorialOpen = useGameStore((s) => s.setTutorialOpen);
   const radioOpen = useGameStore((s) => s.radioOpen);
   const incomingCall = useGameStore((s) => s.incomingCall);
+  const activeRadioVesselId = useGameStore((s) => s.activeRadioVesselId);
   const setRadioOpen = useGameStore((s) => s.setRadioOpen);
   const setHornHolding = useGameStore((s) => s.setHornHolding);
   const hornActive = useGameStore((s) => s.hornActive);
@@ -136,12 +137,17 @@ export function HudOverlay() {
                 setRadioOpen(next);
                 if (next) setCalcOpen(false);
               }}
-              aria-label="Buka Radio HT ke AI-USS"
-              title="Radio HT — Hubungi AI-USS"
+              aria-label="Buka Radio HT"
+              title={activeRadioVesselId ? 'Radio HT — Saluran aktif' : 'Radio HT — Pilih saluran kapal'}
             >
               <HandyTalkieIcon />
               <span>HT</span>
-              {incomingCall && !radioOpen && <span className="ht-badge-dot" aria-label="Panggilan masuk" />}
+              {incomingCall && !radioOpen && (
+                <span
+                  className={`ht-badge-dot ${incomingCall.urgent ? 'is-urgent' : ''}`}
+                  aria-label={incomingCall.urgent ? 'Panggilan darurat tabrakan masuk' : 'Panggilan masuk'}
+                />
+              )}
             </button>
 
             <button
@@ -203,6 +209,7 @@ export function HudOverlay() {
               <button
                 type="button"
                 className={`horn-icon-btn ${hornActive ? 'is-ringing' : ''}`}
+                data-horn-active={hornActive ? 'true' : 'false'}
                 onPointerDown={(e) => {
                   e.currentTarget.setPointerCapture(e.pointerId);
                   setHornHolding(true);

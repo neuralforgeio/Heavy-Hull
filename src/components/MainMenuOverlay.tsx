@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { GAME_CONFIG } from '../config/gameConfig';
 import { useGameStore } from '../store/useGameStore';
 
@@ -12,6 +13,14 @@ export function MainMenuOverlay() {
   const setTutorialOpen = useGameStore((s) => s.setTutorialOpen);
   const hudTemplate = useGameStore((s) => s.hudTemplate);
 
+  useEffect(() => {
+    document.body.dataset.state = screen;
+  }, [screen]);
+  useEffect(() => {
+    if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('autostart') === '1') {
+      setScreen('playing');
+    }
+  }, [setScreen]);
   if (screen !== 'menu') return null;
 
   return (
@@ -31,6 +40,7 @@ export function MainMenuOverlay() {
           <button
             type="button"
             className="mm-btn mm-btn-primary"
+            data-start="true"
             onClick={() => setScreen('playing')}
           >
             <span className="mm-btn-icon" aria-hidden="true">▶</span>

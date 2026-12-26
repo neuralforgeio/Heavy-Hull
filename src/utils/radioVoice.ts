@@ -1,44 +1,54 @@
 /**
- * Radio VHF / Handy Talkie Voice Engine (Non-Google)
- * - Mendukung server lokal opsional `scripts/tts_server.py` (edge-tts, id-ID-ArdiNeural, laki-laki vs laki-laki)
- *   yang otomatis disaring efek radio VHF bandpass (350–3200 Hz).
- * - Jika server lokal tidak berjalan, otomatis fallback ke voice OS/browser NON-Google
- *   (misalnya Microsoft Edge Ardi/David/Mark atau suara laki-laki lokal lainnya)
- *   disertai bunyi klik PTT & roger beep via Web Audio API.
+ * Engine Suara Radio VHF / Handy Talkie Bahasa Indonesia Natural.
+ * - Mendukung server lokal opsional `scripts/tts_server.py` (Microsoft Edge Neural `id-ID-ArdiNeural`).
+ * - Di browser (termasuk Vercel), otomatis memilih suara BAHASA INDONESIA terbaik yang tersedia:
+ *   Microsoft Natural/Neural `id-ID` > `Google Bahasa Indonesia` (`id-ID`) > Apple `Damayanti` > `id-ID` lain > `ms-MY`.
+ *   (TIDAK lagi memblokir suara Google Bahasa Indonesia sehingga pelafalan tidak kaku seperti aksen Inggris!)
+ * - Menyediakan sinkronisasi kata-per-kata ke UI (`onTextProgress`) dan Promise yang BARU selesai
+ *   setelah audio benar-benar habis dibaca (anti memotong pembicaraan!).
  */
 
+import {
+  cleanTextForSpeech,
+  estimateSpeechDurationMs,
+  formatHeadingDigitsId,
+  isIndonesianVoice,
+  pickBestIndonesianVoices,
+  scoreIndonesianVoice,
+  sliceTextAtProgress,
+  sliceTextFromSpokenBoundary,
+} from './radioSync';
+
+export { formatHeadingDigitsId, cleanTextForSpeech };
+
 const TTS_SERVER_URL = 'http://localhost:5055/tts';
-const DIGIT_ID = ['nol', 'satu', 'dua', 'tiga', 'empat', 'lima', 'enam', 'tujuh', 'delapan', 'sembilan'];
 
-export function formatHeadingDigitsId(deg: number): string {
-  const norm = ((Math.round(deg) % 360) + 360) % 360;
-  const s = String(norm).padStart(3, '0');
-  return s
-    .split('')
-    .map((d) => DIGIT_ID[Number(d)] ?? d)
-    .join('-');
-}
-
-export function cleanTextForSpeech(text: string): string {
-  return text
-    .replace(/(\d{3})°/g, (_, d: string) => `${formatHeadingDigitsId(Number(d))} derajat`)
-    .replace(/°/g, ' derajat')
-    .replace(/\bkn\b/gi, 'knot')
-    .replace(/\bkm\b/gi, 'kilometer')
-    .replace(/\bCH\s*06\b/gi, 'kanal nol enam')
-    .replace(/\bCH\s*16\b/gi, 'kanal satu enam')
-    .replace(/\bCVN-65\b/gi, 'C V N enam lima')
-    .replace(/[✓✕]/g, '');
+export interface SpeakOptions {
+  displayText: string;
+  role: 'player' | 'ai';
+  enabled: boolean;
+  volume?: number;
+  pitch?: number;
+  rate?: number;
+  preferredVoiceName?: string | null;
+  onTextProgress?: (visibleText: string) => void;
+  signal?: { cancelled: boolean };
 }
 
 let radioCtx: AudioContext | null = null;
 let serverAvailable: boolean | null = null;
+let serverLastCheckMs = 0;
 let currentAudio: HTMLAudioElement | null = null;
+let currentTimer: number | null = null;
+let currentRaf: number | null = null;
+let activeCancelResolve: (() => void) | null = null;
 
 function getRadioCtx(): AudioContext | null {
   if (typeof window === 'undefined') return null;
   if (!radioCtx) {
-    const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const Ctx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     if (Ctx) radioCtx = new Ctx();
   }
   if (radioCtx && radioCtx.state === 'suspended') {
@@ -57,13 +67,12 @@ export function playRadioClick(kind: 'start' | 'end' = 'end') {
   if (kind === 'start') {
     osc.frequency.setValueAtTime(1250, now);
     osc.frequency.exponentialRampToValueAtTime(920, now + 0.045);
-    gain.gain.setValueAtTime(0.08, now);
+    gain.gain.setValueAtTime(0.075, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
   } else {
-    // Roger beep khas HT maritim
     osc.frequency.setValueAtTime(1040, now);
     osc.frequency.setValueAtTime(840, now + 0.045);
-    gain.gain.setValueAtTime(0.075, now);
+    gain.gain.setValueAtTime(0.07, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
   }
   const bp = ctx.createBiquadFilter();
@@ -78,9 +87,22 @@ export function playRadioClick(kind: 'start' | 'end' = 'end') {
 }
 
 export function stopRadioSpeech() {
+  if (currentTimer !== null) {
+    window.clearInterval(currentTimer);
+    window.clearTimeout(currentTimer);
+    currentTimer = null;
+  }
+  if (currentRaf !== null) {
+    window.cancelAnimationFrame(currentRaf);
+    currentRaf = null;
+  }
   if (currentAudio) {
-    currentAudio.pause();
-    currentAudio.src = '';
+    try {
+      currentAudio.pause();
+      currentAudio.src = '';
+    } catch {
+      // ignore
+    }
     currentAudio = null;
   }
   if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
@@ -90,64 +112,93 @@ export function stopRadioSpeech() {
       // ignore
     }
   }
+  if (activeCancelResolve) {
+    const fn = activeCancelResolve;
+    activeCancelResolve = null;
+    fn();
+  }
 }
 
-function pickNonGoogleMaleVoice(): SpeechSynthesisVoice | null {
-  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return null;
+export function getRankedBrowserVoices(): SpeechSynthesisVoice[] {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return [];
   const voices = window.speechSynthesis.getVoices();
-  if (!voices.length) return null;
-
-  const isGoogle = (v: SpeechSynthesisVoice) => /google/i.test(v.name);
-  const isId = (v: SpeechSynthesisVoice) => /^id[-_]/i.test(v.lang) || /indones/i.test(v.name);
-  const isMaleHint = (v: SpeechSynthesisVoice) =>
-    /(ardi|andika|david|mark|george|daniel|james|male|guy|ryan|william|ravi|budi)/i.test(v.name);
-
-  // Prioritas 1: non-Google Indonesian male
-  const p1 = voices.find((v) => !isGoogle(v) && isId(v) && isMaleHint(v));
-  if (p1) return p1;
-  // Prioritas 2: non-Google Indonesian apa saja
-  const p2 = voices.find((v) => !isGoogle(v) && isId(v));
-  if (p2) return p2;
-  // Prioritas 3: non-Google male Microsoft/Apple/OS
-  const p3 = voices.find((v) => !isGoogle(v) && isMaleHint(v));
-  if (p3) return p3;
-  // Prioritas 4: non-Google apa saja
-  const p4 = voices.find((v) => !isGoogle(v));
-  return p4 ?? voices[0];
+  return [...voices].sort((a, b) => scoreIndonesianVoice(b) - scoreIndonesianVoice(a));
 }
 
-async function tryEdgeTtsServer(text: string, role: 'player' | 'ai', volume: number): Promise<boolean> {
-  if (serverAvailable === false) return false;
+export function hasBrowserIndonesianVoice(): boolean {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return false;
+  return window.speechSynthesis.getVoices().some(isIndonesianVoice);
+}
+
+function waitForVoices(timeoutMs = 700): Promise<SpeechSynthesisVoice[]> {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return Promise.resolve([]);
+  const existing = window.speechSynthesis.getVoices();
+  if (existing.length > 0) return Promise.resolve(existing);
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      window.speechSynthesis.removeEventListener?.('voiceschanged', finish);
+      resolve(window.speechSynthesis.getVoices());
+    };
+    window.speechSynthesis.addEventListener?.('voiceschanged', finish);
+    window.setTimeout(finish, timeoutMs);
+  });
+}
+
+async function tryEdgeTtsServer(
+  spokenText: string,
+  displayText: string,
+  role: 'player' | 'ai',
+  volume: number,
+  onTextProgress?: (visible: string) => void,
+  signal?: { cancelled: boolean }
+): Promise<boolean> {
+  // Cek ulang server lokal hanya jika belum gagal dalam 60 detik terakhir
+  const now = Date.now();
+  if (serverAvailable === false && now - serverLastCheckMs < 60_000) return false;
+  // Di domain non-localhost (seperti Vercel), jangan mencoba fetch localhost:5055 agar tidak spam error console
+  if (typeof window !== 'undefined' && !/^(localhost|127\.0\.0\.1)$/i.test(window.location.hostname)) {
+    serverAvailable = false;
+    serverLastCheckMs = now;
+    return false;
+  }
+
   try {
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 1800);
     const res = await fetch(TTS_SERVER_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        text,
-        role, // backend bedakan pitch/rate laki-laki #1 (player) vs laki-laki #2 (ai)
-      }),
+      body: JSON.stringify({ text: spokenText, role }),
+      signal: controller.signal,
     });
+    window.clearTimeout(timeout);
     if (!res.ok) {
       serverAvailable = false;
+      serverLastCheckMs = now;
       return false;
     }
     serverAvailable = true;
+    serverLastCheckMs = now;
     const blob = await res.blob();
+    if (signal?.cancelled) return true;
+
     const url = URL.createObjectURL(blob);
     const audio = new Audio(url);
     audio.crossOrigin = 'anonymous';
     currentAudio = audio;
 
-    // Filter radio VHF lewat Web Audio API
     const ctx = getRadioCtx();
     if (ctx) {
       const src = ctx.createMediaElementSource(audio);
       const hp = ctx.createBiquadFilter();
       hp.type = 'highpass';
-      hp.frequency.value = 360;
+      hp.frequency.value = 340;
       const lp = ctx.createBiquadFilter();
       lp.type = 'lowpass';
-      lp.frequency.value = 3100;
+      lp.frequency.value = 3200;
       const gain = ctx.createGain();
       gain.gain.value = Math.max(0.1, Math.min(1, volume));
       src.connect(hp);
@@ -159,58 +210,217 @@ async function tryEdgeTtsServer(text: string, role: 'player' | 'ai', volume: num
     }
 
     await new Promise<void>((resolve) => {
-      audio.onended = () => {
+      let finished = false;
+      const finish = (playEndBeep: boolean) => {
+        if (finished) return;
+        finished = true;
+        activeCancelResolve = null;
+        if (currentRaf !== null) {
+          window.cancelAnimationFrame(currentRaf);
+          currentRaf = null;
+        }
         URL.revokeObjectURL(url);
-        playRadioClick('end');
+        if (currentAudio === audio) currentAudio = null;
+        if (!signal?.cancelled) onTextProgress?.(displayText);
+        if (playEndBeep && !signal?.cancelled) playRadioClick('end');
         resolve();
       };
-      audio.onerror = () => {
-        URL.revokeObjectURL(url);
-        resolve();
+      activeCancelResolve = () => finish(false);
+
+      const tick = () => {
+        if (finished || signal?.cancelled) return;
+        if (Number.isFinite(audio.duration) && audio.duration > 0.05) {
+          const ratio = Math.min(1, Math.max(0, audio.currentTime / audio.duration));
+          onTextProgress?.(sliceTextAtProgress(displayText, ratio));
+        }
+        currentRaf = window.requestAnimationFrame(tick);
       };
+
+      audio.onplaying = () => {
+        currentRaf = window.requestAnimationFrame(tick);
+      };
+      audio.onended = () => finish(true);
+      audio.onerror = () => finish(false);
       playRadioClick('start');
-      void audio.play().catch(() => resolve());
+      void audio.play().catch(() => finish(false));
     });
     return true;
   } catch {
     serverAvailable = false;
+    serverLastCheckMs = now;
     return false;
   }
 }
 
+/**
+ * Animasi baca pelan sinkron ketika suara dimatikan (teks saja).
+ */
+async function revealTextOnly(
+  displayText: string,
+  rate: number,
+  onTextProgress?: (visible: string) => void,
+  signal?: { cancelled: boolean }
+): Promise<void> {
+  const totalMs = Math.max(900, estimateSpeechDurationMs(displayText, rate) * 0.85);
+  const startMs = performance.now();
+  await new Promise<void>((resolve) => {
+    const step = () => {
+      if (signal?.cancelled) {
+        activeCancelResolve = null;
+        resolve();
+        return;
+      }
+      const elapsed = performance.now() - startMs;
+      const ratio = Math.min(1, elapsed / totalMs);
+      onTextProgress?.(sliceTextAtProgress(displayText, ratio));
+      if (ratio >= 1) {
+        activeCancelResolve = null;
+        resolve();
+      } else {
+        currentRaf = window.requestAnimationFrame(step);
+      }
+    };
+    activeCancelResolve = () => resolve();
+    currentRaf = window.requestAnimationFrame(step);
+  });
+}
+
+/**
+ * Mengucapkan satu baris radio HT sampai BENAR-BENAR selesai dibaca sambil membuka
+ * teks kata-demi-kata secara sinkron. Tidak akan pernah memotong pembicaraan di tengah!
+ */
+export async function speakRadioLineSynced(opts: SpeakOptions): Promise<void> {
+  const {
+    displayText,
+    role,
+    enabled,
+    volume = 0.9,
+    pitch,
+    rate,
+    preferredVoiceName,
+    onTextProgress,
+    signal,
+  } = opts;
+
+  if (signal?.cancelled) return;
+  stopRadioSpeech();
+
+  const spokenText = cleanTextForSpeech(displayText);
+  const targetRate = rate ?? (role === 'player' ? 0.96 : 0.94);
+
+  if (!enabled) {
+    await revealTextOnly(displayText, targetRate, onTextProgress, signal);
+    return;
+  }
+
+  // 1. Coba server Neural TTS lokal jika berjalan di localhost
+  const usedServer = await tryEdgeTtsServer(spokenText, displayText, role, volume, onTextProgress, signal);
+  if (usedServer || signal?.cancelled) return;
+
+  // 2. Fallback ke Web Speech API dengan pemilihan suara BAHASA INDONESIA terbaik (natural!)
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+    await revealTextOnly(displayText, targetRate, onTextProgress, signal);
+    return;
+  }
+
+  const voices = await waitForVoices();
+  if (signal?.cancelled) return;
+
+  const { primary, secondary } = pickBestIndonesianVoices(voices, preferredVoiceName);
+  const chosenVoice = role === 'player' ? primary : secondary ?? primary;
+
+  const estimatedMs = estimateSpeechDurationMs(spokenText, targetRate);
+
+  await new Promise<void>((resolve) => {
+    let finished = false;
+    let boundarySeen = false;
+    let startedAt = performance.now();
+
+    const finish = (withBeep: boolean) => {
+      if (finished) return;
+      finished = true;
+      activeCancelResolve = null;
+      if (currentTimer !== null) {
+        window.clearInterval(currentTimer);
+        window.clearTimeout(currentTimer);
+        currentTimer = null;
+      }
+      if (currentRaf !== null) {
+        window.cancelAnimationFrame(currentRaf);
+        currentRaf = null;
+      }
+      if (!signal?.cancelled) {
+        onTextProgress?.(displayText);
+        if (withBeep) playRadioClick('end');
+      }
+      resolve();
+    };
+    activeCancelResolve = () => finish(false);
+
+    const utter = new SpeechSynthesisUtterance(spokenText);
+    if (chosenVoice) {
+      utter.voice = chosenVoice;
+      utter.lang = chosenVoice.lang || 'id-ID';
+    } else {
+      utter.lang = 'id-ID';
+    }
+    utter.volume = Math.max(0.1, Math.min(1, volume));
+    // Jaga pitch tetap natural (tidak diturunkan ekstrem seperti 0.72 yang terdengar robotik/aneh!)
+    utter.pitch = pitch ?? (role === 'player' ? 1.0 : 0.91);
+    utter.rate = targetRate;
+
+    // Sinkronisasi presisi per kata ketika browser memicu `onboundary`
+    utter.onboundary = (ev) => {
+      if (finished || signal?.cancelled) return;
+      if (ev.name === 'word' || typeof ev.charIndex === 'number') {
+        boundarySeen = true;
+        const partial = sliceTextFromSpokenBoundary(displayText, spokenText, ev.charIndex, ev.charLength);
+        onTextProgress?.(partial);
+      }
+    };
+
+    utter.onstart = () => {
+      startedAt = performance.now();
+    };
+
+    utter.onend = () => finish(true);
+    utter.onerror = () => finish(false);
+
+    // Fallback sinkronisasi lembut jika engine TTS browser tidak memicu `onboundary`
+    // (tetap mengikuti estimasi kecepatan baca Bahasa Indonesia & TIDAK memotong suara!).
+    currentTimer = window.setInterval(() => {
+      if (finished || signal?.cancelled) return;
+      const elapsed = performance.now() - startedAt;
+      if (!boundarySeen) {
+        const ratio = Math.min(0.96, elapsed / Math.max(1000, estimatedMs));
+        onTextProgress?.(sliceTextAtProgress(displayText, ratio));
+      }
+      // Pengaman anti-hang ekstrem hanya bila speechSynthesis benar-benar macet jauh melewati durasi normal
+      if (elapsed > estimatedMs + 11000) {
+        try {
+          window.speechSynthesis.cancel();
+        } catch {
+          // ignore
+        }
+        finish(true);
+      }
+    }, 90);
+
+    playRadioClick('start');
+    try {
+      window.speechSynthesis.speak(utter);
+    } catch {
+      finish(false);
+    }
+  });
+}
+
+// Kompatibilitas mundur bagi pemanggil lama
 export async function speakRadioLine(
   rawText: string,
   role: 'player' | 'ai',
   enabled: boolean,
   volume = 0.85
 ): Promise<void> {
-  if (!enabled) return;
-  stopRadioSpeech();
-
-  const text = cleanTextForSpeech(rawText);
-  const usedServer = await tryEdgeTtsServer(text, role, volume);
-  if (usedServer) return;
-
-  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-  const utter = new SpeechSynthesisUtterance(text);
-  const chosen = pickNonGoogleMaleVoice();
-  if (chosen) utter.voice = chosen;
-  utter.lang = chosen?.lang || 'id-ID';
-  utter.volume = Math.max(0.1, Math.min(1, volume));
-  // Dua profil suara laki-laki berbeda agar percakapan player vs AI-USS mudah dibedakan
-  if (role === 'player') {
-    utter.pitch = 0.92;
-    utter.rate = 1.03;
-  } else {
-    utter.pitch = 0.72;
-    utter.rate = 0.96;
-  }
-
-  playRadioClick('start');
-  utter.onend = () => playRadioClick('end');
-  try {
-    window.speechSynthesis.speak(utter);
-  } catch {
-    // ignore speech synthesis errors
-  }
+  return speakRadioLineSynced({ displayText: rawText, role, enabled, volume });
 }

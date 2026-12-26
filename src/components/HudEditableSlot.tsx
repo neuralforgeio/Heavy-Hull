@@ -1,5 +1,5 @@
 import { useRef } from 'react';
-import { useGameStore } from '../store/useGameStore';
+import { HUD_MAX_SCALE, HUD_MIN_SCALE, useGameStore } from '../store/useGameStore';
 import type { HudPanelId } from '../types/game';
 
 interface HudEditableSlotProps {
@@ -68,6 +68,7 @@ export function HudEditableSlot({ id, label, className = '', children }: HudEdit
           <div className="hud-edit-scale">
             <button
               type="button"
+              disabled={tr.scale <= HUD_MIN_SCALE}
               onClick={() => updateHudTransform(id, { scale: tr.scale - 0.08 })}
               aria-label={`Perkecil ${label}`}
             >
@@ -76,6 +77,7 @@ export function HudEditableSlot({ id, label, className = '', children }: HudEdit
             <span>{Math.round(tr.scale * 100)}%</span>
             <button
               type="button"
+              disabled={tr.scale >= HUD_MAX_SCALE}
               onClick={() => updateHudTransform(id, { scale: tr.scale + 0.08 })}
               aria-label={`Perbesar ${label}`}
             >

@@ -1,8 +1,8 @@
 {
-  "name": "tanker-voyage",
+  "name": "heavy-hull",
   "private": true,
-  "version": "0.2.1",
-  "description": "Game simulasi kapal tanker 3D di laut tak terbatas menggunakan React Three Fiber & TypeScript.",
+  "version": "0.3.0",
+  "description": "Heavy Hull (Container Voyage) — Game simulasi kapal 3D dengan fisika maritim terpadu, Bow/Stern Thruster AI, Radio HT Bahasa Indonesia sinkron suara & teks, deteksi tabrakan CPA/TCPA, dan klakson kapal responsif.",
   "type": "module",
   "scripts": {
     "dev": "vite",

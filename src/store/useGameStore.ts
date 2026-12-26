@@ -7,11 +7,19 @@ import type {
   HudPanelId,
   HudPanelTransform,
   HudTemplate,
+  IncomingRadioCall,
+  RadioMessage,
+  RadioSessionState,
   ShipTelemetry,
 } from '../types/game';
 
 const STORAGE_KEY_AUDIO = 'cv_audio_settings_v1';
 const STORAGE_KEY_HUD = 'cv_hud_layout_v1';
+const STORAGE_KEY_RADAR_MINI = 'cv_radar_mini_v1';
+const STORAGE_KEY_RADIO_VOICE = 'cv_radio_voice_v1';
+
+export const HUD_MIN_SCALE = 0.35;
+export const HUD_MAX_SCALE = 1.25;
 
 function detectDefaultHudTemplate(): HudTemplate {
   if (typeof window === 'undefined') return 'pc';
@@ -76,13 +84,32 @@ function loadHudState(): { template: HudTemplate; transforms: Record<HudPanelId,
         transforms[id] = {
           x: typeof t.x === 'number' ? t.x : 0,
           y: typeof t.y === 'number' ? t.y : 0,
-          scale: typeof t.scale === 'number' ? Math.max(0.55, Math.min(1.25, t.scale)) : 1,
+          scale:
+            typeof t.scale === 'number'
+              ? Math.max(HUD_MIN_SCALE, Math.min(HUD_MAX_SCALE, t.scale))
+              : 1,
         };
       }
     });
     return { template, transforms };
   } catch {
     return fallback;
+  }
+}
+
+function loadRadarMini(): boolean {
+  try {
+    return window.localStorage.getItem(STORAGE_KEY_RADAR_MINI) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function loadRadioVoiceName(): string | null {
+  try {
+    return window.localStorage.getItem(STORAGE_KEY_RADIO_VOICE) || null;
+  } catch {
+    return null;
   }
 }
 
@@ -107,15 +134,18 @@ interface GameState {
   settingsOpen: boolean;
   tutorialOpen: boolean;
   radioOpen: boolean;
+  activeRadioVesselId: string | null;
+  radioSessions: Record<string, RadioSessionState>;
+  radioVoiceName: string | null;
   hudEditMode: boolean;
   hudTemplate: HudTemplate;
   hudTransforms: Record<HudPanelId, HudPanelTransform>;
+  radarMini: boolean;
   audioSettings: AudioSettings;
   steeringAutoCenter: boolean;
   aiOrder: AiOrder;
-  incomingCall: { id: number; reason: 'random_pass' | 'random_overtake' | 'random_greet' | 'sudden_stop'; text: string } | null;
+  incomingCall: IncomingRadioCall | null;
   aiCloseEscort: boolean;
-
   telemetry: ShipTelemetry;
   aiShip: AiShipTelemetry;
   radarOpen: boolean;
@@ -135,16 +165,21 @@ interface GameState {
   setSettingsOpen: (open: boolean) => void;
   setTutorialOpen: (open: boolean) => void;
   setRadioOpen: (open: boolean) => void;
+  setActiveRadioVesselId: (id: string | null) => void;
+  updateRadioSession: (vesselId: string, patch: Partial<RadioSessionState>) => void;
+  appendRadioMessage: (vesselId: string, msg: RadioMessage) => void;
+  clearRadioSession: (vesselId: string) => void;
+  setRadioVoiceName: (name: string | null) => void;
   setHudEditMode: (active: boolean) => void;
   setHudTemplate: (template: HudTemplate) => void;
   updateHudTransform: (id: HudPanelId, patch: Partial<HudPanelTransform>) => void;
   resetHudTransforms: () => void;
+  setRadarMini: (mini: boolean) => void;
   updateAudioSettings: (patch: Partial<AudioSettings>) => void;
   setSteeringAutoCenter: (enabled: boolean) => void;
   setAiOrder: (order: AiOrder) => void;
-  setIncomingCall: (call: GameState['incomingCall']) => void;
+  setIncomingCall: (call: IncomingRadioCall | null) => void;
   setAiCloseEscort: (active: boolean) => void;
-
   setTelemetry: (telemetry: ShipTelemetry) => void;
   setAiShip: (aiShip: AiShipTelemetry) => void;
   toggleRadar: () => void;
@@ -170,26 +205,31 @@ function clampUnit(value: number): number {
   return Math.max(-1, Math.min(1, value));
 }
 
-const initialHud = typeof window !== 'undefined'
-  ? loadHudState()
-  : { template: 'pc' as HudTemplate, transforms: { ...DEFAULT_HUD_TRANSFORMS } };
-
+const initialHud =
+  typeof window !== 'undefined'
+    ? loadHudState()
+    : { template: 'pc' as HudTemplate, transforms: { ...DEFAULT_HUD_TRANSFORMS } };
 const initialAudio = typeof window !== 'undefined' ? loadAudioSettings() : DEFAULT_AUDIO;
+const initialRadarMini = typeof window !== 'undefined' ? loadRadarMini() : false;
+const initialRadioVoice = typeof window !== 'undefined' ? loadRadioVoiceName() : null;
 
 export const useGameStore = create<GameState>((set) => ({
   screen: 'menu',
   settingsOpen: false,
   tutorialOpen: false,
   radioOpen: false,
+  activeRadioVesselId: null,
+  radioSessions: {},
+  radioVoiceName: initialRadioVoice,
   hudEditMode: false,
   hudTemplate: initialHud.template,
   hudTransforms: initialHud.transforms,
+  radarMini: initialRadarMini,
   audioSettings: initialAudio,
-  steeringAutoCenter: false, // realistis default: hold-position helm order
+  steeringAutoCenter: false,
   aiOrder: 'patrol',
   incomingCall: null,
   aiCloseEscort: false,
-
   telemetry: {
     speedUnits: 0,
     speedKnots: 0,
@@ -201,17 +241,17 @@ export const useGameStore = create<GameState>((set) => ({
     rotDegPerMin: 0,
     yawRateRad: 0,
     heelDeg: 0,
-    depthMeters: 54,
+    depthMeters: 62,
     throttle: 0,
     rudder: 0,
     rpm: 0,
     rpmMode: 'STOP',
-    fuelPct: 84,
+    fuelPct: 100,
     bowActualThrust: 0,
     sternActualThrust: 0,
     windSpeedMs: 4.8,
     windDirDeg: 225,
-    currentSpeedKt: 0.5,
+    currentSpeedKt: 0.49,
     currentDirDeg: 48,
     hullDamagePct: 0,
     sinking: false,
@@ -236,7 +276,7 @@ export const useGameStore = create<GameState>((set) => ({
       cdWindSway: 1.05,
       areaWindSway: 3200,
       windLeverArmM: 7.5,
-      kYawQuad: 16.0,
+      kYawQuad: 16,
       kYawLin: 8.5,
       omegaZRad: 0,
       tauAirZ: 0,
@@ -251,27 +291,32 @@ export const useGameStore = create<GameState>((set) => ({
       rotDegPerMin: 0,
       driftAngleDeg: 0,
       heelDeg: 0,
-      depthM: 54,
+      depthM: 62,
       windSpeedMs: 4.8,
-      currentSpeedKt: 0.5,
+      currentSpeedKt: 0.49,
       currentDirDeg: 48,
       timestamp: '00:00:00',
     },
   },
   aiShip: {
     name: 'AI-USS',
+    htNumber: '2406',
     posX: 240,
     posZ: 180,
-    headingDeg: 0,
-    speedKnots: 0,
-    distanceMeters: 980,
-    bearingDeg: 58,
+    headingDeg: 95,
+    speedKnots: 8.0,
+    distanceMeters: 1200,
+    bearingDeg: 55,
     avoiding: false,
+    assisting: false,
+    usingThrusters: false,
+    bowActualThrust: 0,
+    sternActualThrust: 0,
     hullDamagePct: 0,
     sinking: false,
   },
   radarOpen: true,
-  cameraDistance: 60,
+  cameraDistance: 64,
   throttleTarget: 0,
   wheelTarget: 0,
   wheelDragging: false,
@@ -287,20 +332,62 @@ export const useGameStore = create<GameState>((set) => ({
   setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
   setTutorialOpen: (tutorialOpen) => set({ tutorialOpen }),
   setRadioOpen: (radioOpen) => set({ radioOpen }),
+  setActiveRadioVesselId: (activeRadioVesselId) => set({ activeRadioVesselId }),
+  updateRadioSession: (vesselId, patch) =>
+    set((state) => {
+      const prev = state.radioSessions[vesselId] ?? { channel: 'CH 16', connected: false, messages: [] };
+      return {
+        radioSessions: {
+          ...state.radioSessions,
+          [vesselId]: { ...prev, ...patch },
+        },
+      };
+    }),
+  appendRadioMessage: (vesselId, msg) =>
+    set((state) => {
+      const prev = state.radioSessions[vesselId] ?? { channel: 'CH 16', connected: true, messages: [] };
+      return {
+        radioSessions: {
+          ...state.radioSessions,
+          [vesselId]: {
+            ...prev,
+            messages: [...prev.messages, msg],
+          },
+        },
+      };
+    }),
+  clearRadioSession: (vesselId) =>
+    set((state) => ({
+      radioSessions: {
+        ...state.radioSessions,
+        [vesselId]: { channel: 'CH 16', connected: false, messages: [] },
+      },
+    })),
+  setRadioVoiceName: (radioVoiceName) => {
+    try {
+      if (radioVoiceName) window.localStorage.setItem(STORAGE_KEY_RADIO_VOICE, radioVoiceName);
+      else window.localStorage.removeItem(STORAGE_KEY_RADIO_VOICE);
+    } catch {
+      // ignore
+    }
+    set({ radioVoiceName });
+  },
   setHudEditMode: (hudEditMode) => set({ hudEditMode }),
   setHudTemplate: (hudTemplate) =>
-    set(() => {
-      const nextTransforms = { ...DEFAULT_HUD_TRANSFORMS };
-      saveHudState(hudTemplate, nextTransforms);
-      return { hudTemplate, hudTransforms: nextTransforms };
+    set((state) => {
+      saveHudState(hudTemplate, state.hudTransforms);
+      return { hudTemplate };
     }),
   updateHudTransform: (id, patch) =>
     set((state) => {
-      const cur = state.hudTransforms[id];
+      const prev = state.hudTransforms[id];
       const next: HudPanelTransform = {
-        x: typeof patch.x === 'number' ? patch.x : cur.x,
-        y: typeof patch.y === 'number' ? patch.y : cur.y,
-        scale: typeof patch.scale === 'number' ? Math.max(0.55, Math.min(1.25, patch.scale)) : cur.scale,
+        x: typeof patch.x === 'number' ? patch.x : prev.x,
+        y: typeof patch.y === 'number' ? patch.y : prev.y,
+        scale:
+          typeof patch.scale === 'number'
+            ? Math.max(HUD_MIN_SCALE, Math.min(HUD_MAX_SCALE, Number(patch.scale.toFixed(2))))
+            : prev.scale,
       };
       const transforms = { ...state.hudTransforms, [id]: next };
       saveHudState(state.hudTemplate, transforms);
@@ -310,8 +397,16 @@ export const useGameStore = create<GameState>((set) => ({
     set((state) => {
       const transforms = { ...DEFAULT_HUD_TRANSFORMS };
       saveHudState(state.hudTemplate, transforms);
-      return { hudTransforms: transforms };
+      return { hudTransforms: transforms, radarMini: false };
     }),
+  setRadarMini: (radarMini) => {
+    try {
+      window.localStorage.setItem(STORAGE_KEY_RADAR_MINI, radarMini ? '1' : '0');
+    } catch {
+      // ignore
+    }
+    set({ radarMini });
+  },
   updateAudioSettings: (patch) =>
     set((state) => {
       const next: AudioSettings = {
@@ -327,7 +422,6 @@ export const useGameStore = create<GameState>((set) => ({
   setAiOrder: (aiOrder) => set({ aiOrder }),
   setIncomingCall: (incomingCall) => set({ incomingCall }),
   setAiCloseEscort: (aiCloseEscort) => set({ aiCloseEscort }),
-
   setTelemetry: (telemetry) => set({ telemetry }),
   setAiShip: (aiShip) => set({ aiShip }),
   toggleRadar: () => set((state) => ({ radarOpen: !state.radarOpen })),
@@ -380,5 +474,7 @@ export const useGameStore = create<GameState>((set) => ({
       bowThrust: 0,
       sternThrust: 0,
       aiOrder: 'patrol',
+      aiCloseEscort: false,
+      incomingCall: null,
     })),
 }));

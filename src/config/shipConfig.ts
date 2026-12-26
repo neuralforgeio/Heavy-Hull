@@ -1,18 +1,13 @@
 export const SHIP_CONFIG = {
   modelPath: '/models/container_ship.glb',
-
   /** Panjang target kapal di dunia 3D (meter skala game). */
   targetLength: 48,
-
   /** Perkiraan setengah lebar lambung (untuk jejak ombak, thruster jet, kolisi, & titik apung). */
   halfBeam: 4.1,
-
   /** Orientasi haluan model agar menghadap +Z dan buritan (propeller + rudder) di -Z. */
   headingOffsetRad: Math.PI,
-
   /** Offset vertikal terhadap permukaan laut (y = 0). */
   waterlineOffset: -1.15,
-
   physics: {
     /** Massa efektif kapal (ton) — kapal kontainer raksasa lambat berakselerasi & lambat berhenti. */
     massTonnes: 65000,
@@ -23,12 +18,10 @@ export const SHIP_CONFIG = {
     speedResponse: 0.14,
     /** Hambatan air alami rendah sehingga kapal besar meluncur jauh saat STOP (X / Space). */
     waterDrag: 0.095,
-
     /** Dinamika daun kemudi & roda kemudi. */
     maxRudderAngleRad: 0.58, // ~33°
     rudderSpeed: 0.78,
     rudderReturnSpeed: 0.58,
-
     /**
      * Fisika belok kapal berat:
      * - Momen inersia besar sehingga butuh waktu membentuk Rate of Turn (ROT).
@@ -39,13 +32,11 @@ export const SHIP_CONFIG = {
     propWashFactor: 0.65,
     yawLinearDamping: 8.5,
     yawQuadDamping: 16.0,
-
     /** Bow & Stern Thruster (Hukum III Newton, lambat & berat). */
     thrusterSpoolRate: 0.28,
     thrusterKeyRate: 0.65,
     thrusterLateralAccel: 1.15,
     thrusterYawTorque: 1.35,
-
     /** Gaya lingkungan: arus laut & dorongan angin samping pada tumpukan kontainer tinggi. */
     environment: {
       currentSpeedUnits: 0.36,
@@ -54,16 +45,13 @@ export const SHIP_CONFIG = {
       windDirRad: (225 * Math.PI) / 180,
       windLeewayFactor: 0.08,
     },
-
     /** Drift/sway akibat gaya sentrifugal (diredam agar tidak mengepot saat kemudi lurus). */
     swayDamping: 3.1,
     swayCoupling: 0.34,
     pivotOffsetAhead: 4.5,
-
     /** Heel/roll sentrifugal saat menikung — diredam realistis agar kapal besar tidak terlalu oleng. */
     rollPerCentrifugalAccel: 0.009,
     maxTurnRollRad: 0.085, // ~4.9° maks dari belok
-
     /** Daya apung 6-titik (spring-damper berat & stabil). */
     buoyancy: {
       heaveStiffness: 14.0,
@@ -79,12 +67,12 @@ export const SHIP_CONFIG = {
       maxRollRad: 0.14,
     },
   },
-
   speedToKnots: 1.35,
 } as const;
 
 export const AI_SHIP_CONFIG = {
   name: 'AI-USS',
+  htNumber: '2406',
   modelPath: '/models/uss_enterprise.glb',
   massTonnes: 90000,
   targetLength: 62,
@@ -96,13 +84,19 @@ export const AI_SHIP_CONFIG = {
    */
   headingOffsetRad: -Math.PI / 2,
   waterlineOffset: -1.15,
-  spawnMinDist: 235, // ~940 m (selalu jauh dari pemain saat spawn)
-  spawnMaxDist: 315, // ~1.26 km
-  patrolRadius: 365, // ~1.46 km agar tetap terlihat di radar & laut
-  avoidanceRadius: 148, // ~592 m mulai membelok mulus menjauh
-  hardAvoidRadius: 92, // ~368 m belok tegas namun tetap melaju maju
+  spawnMinDist: 235,
+  spawnMaxDist: 315,
+  patrolRadius: 365,
+  avoidanceRadius: 148,
+  hardAvoidRadius: 92,
   cruiseSpeed: 7.4,
+  cruiseThrottle: 0.54,
   avoidSpeed: 6.1,
+  maxForwardSpeed: 14.2,
+  maxReverseSpeed: 5.0,
+  thrusterSpoolRate: 0.42,
+  thrusterLateralAccel: 1.48,
+  thrusterYawTorque: 1.9,
   maxYawRate: 0.14,
   turnResponsiveness: 0.72,
   speedToKnots: 1.35,
