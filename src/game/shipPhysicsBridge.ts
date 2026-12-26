@@ -1,0 +1,97 @@
+export interface HullDamageMark {
+  /** Posisi lokal relatif terhadap grup kapal */
+  lx: number;
+  ly: number;
+  lz: number;
+  size: number;
+  severity: number; // 0..1 (kecil = goresan gesekan, besar = benturan parah)
+  normalSignX: number;
+}
+
+export interface LiveShipPhysics {
+  x: number;
+  z: number;
+  vx: number;
+  vz: number;
+  heading: number;
+  yawRate: number;
+  speed: number;
+  halfLen: number;
+  halfBeam: number;
+  mass: number;
+  damagePct: number;
+  sinkDepth: number;
+  listAngle: number; // miring permanen ke sisi bocor saat tenggelam
+  sinking: boolean;
+  scraping: boolean;
+  impulseX: number;
+  impulseZ: number;
+  impulseYaw: number;
+  impulseRoll: number;
+  scrapeFlash: number;
+  marks: HullDamageMark[];
+}
+
+function createDefaultBody(halfLen: number, halfBeam: number, mass: number): LiveShipPhysics {
+  return {
+    x: 0,
+    z: 0,
+    vx: 0,
+    vz: 0,
+    heading: 0,
+    yawRate: 0,
+    speed: 0,
+    halfLen,
+    halfBeam,
+    mass,
+    damagePct: 0,
+    sinkDepth: 0,
+    listAngle: 0,
+    sinking: false,
+    scraping: false,
+    impulseX: 0,
+    impulseZ: 0,
+    impulseYaw: 0,
+    impulseRoll: 0,
+    scrapeFlash: 0,
+    marks: [],
+  };
+}
+
+/**
+ * Jembatan fisika real-time antar kapal (zero React re-render overhead):
+ * - Dipakai oleh ContainerShip, AiCarrierShip, dan InfiniteOcean (gelombang displacement).
+ * - Menyimpan jejak tabrakan, gesekan, kerusakan lambung, dan status tenggelam.
+ */
+const defaultAi = createDefaultBody(29, 7.6, 90000);
+defaultAi.x = 240;
+defaultAi.z = 180;
+defaultAi.heading = Math.PI * 0.55;
+
+export const shipPhysicsBridge = {
+  player: createDefaultBody(22, 4.1, 65000),
+  ai: defaultAi,
+  spawnGraceTimer: 2.2,
+  aiHornActive: false,
+  aiHornDistance: 240,
+  lastContactX: 0,
+  lastContactZ: 0,
+  lastContactTimer: 0,
+  lastContactSeverity: 0,
+};
+
+export function resetShipBridgeBody(body: LiveShipPhysics) {
+  shipPhysicsBridge.spawnGraceTimer = 2.2;
+  shipPhysicsBridge.aiHornActive = false;
+  body.damagePct = 0;
+  body.sinkDepth = 0;
+  body.listAngle = 0;
+  body.sinking = false;
+  body.scraping = false;
+  body.impulseX = 0;
+  body.impulseZ = 0;
+  body.impulseYaw = 0;
+  body.impulseRoll = 0;
+  body.scrapeFlash = 0;
+  body.marks.length = 0;
+}
