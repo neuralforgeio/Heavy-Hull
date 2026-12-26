@@ -9,6 +9,32 @@ export interface InputState {
   sternRight: boolean;
 }
 
+export type AppScreen = 'menu' | 'playing';
+export type HudTemplate = 'pc' | 'mobile' | 'tablet';
+export type HudPanelId = 'radar' | 'instrument' | 'wheel' | 'thruster' | 'throttle';
+export type AiOrder = 'patrol' | 'escort_port' | 'escort_starboard' | 'escort_ahead' | 'keep_clear';
+
+export interface HudPanelTransform {
+  x: number;
+  y: number;
+  scale: number;
+}
+
+export interface AudioSettings {
+  master: number; // 0..1
+  engine: number; // 0..1
+  ocean: number;  // 0..1
+  horn: number;   // 0..1
+}
+
+export interface RadioMessage {
+  id: number;
+  sender: 'player' | 'ai' | 'system';
+  text: string;
+  time: string;
+  decision?: 'accepted' | 'rejected' | 'info';
+}
+
 export interface PhysicsCalcSnapshot {
   uMs: number;          // surge relatif terhadap air (m/s)
   vMs: number;          // sway relatif terhadap air (m/s)
@@ -28,7 +54,7 @@ export interface PhysicsCalcSnapshot {
   kYawQuad: number;     // koefisien redaman kuadratik yaw
   kYawLin: number;      // koefisien redaman linear yaw
   omegaZRad: number;    // kecepatan sudut yaw ωz (rad/s)
-  tauAirZ: number;      // torsi redaman rotasi τ_air,z (kNm-scaled / unit)
+  tauAirZ: number;      // torsi redaman rotasi τ_air,z
   fWaterSurgeKN: number;
   fWaterSwayKN: number;
   fWindSurgeKN: number;

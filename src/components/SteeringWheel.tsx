@@ -13,6 +13,7 @@ export function SteeringWheel() {
   const wheelTarget = useGameStore((s) => s.wheelTarget);
   const setWheelTarget = useGameStore((s) => s.setWheelTarget);
   const setWheelDragging = useGameStore((s) => s.setWheelDragging);
+  const nudgeWheelTarget = useGameStore((s) => s.nudgeWheelTarget);
 
   const stageRef = useRef<HTMLDivElement>(null);
   const dragStateRef = useRef<{ active: boolean; lastPointerAngle: number; accumulatedRad: number }>({
@@ -178,7 +179,35 @@ export function SteeringWheel() {
           <circle cx="100" cy="40" r="2.8" fill="#38bdf8" />
         </svg>
       </div>
-      <span className="wheel-readout">{rudderLabel}</span>
+      <div className="wheel-step-bar">
+        <button
+          type="button"
+          className="wheel-step-btn"
+          onClick={() => nudgeWheelTarget(5 / 35)}
+          title="Belok Kiri 5°"
+          aria-label="Tambah kemudi kiri 5 derajat"
+        >
+          L5
+        </button>
+        <button
+          type="button"
+          className="wheel-mid-btn"
+          onClick={() => setWheelTarget(0)}
+          title="Midships (0°)"
+          aria-label="Kembalikan kemudi ke 0 derajat"
+        >
+          {rudderLabel}
+        </button>
+        <button
+          type="button"
+          className="wheel-step-btn"
+          onClick={() => nudgeWheelTarget(-5 / 35)}
+          title="Belok Kanan 5°"
+          aria-label="Tambah kemudi kanan 5 derajat"
+        >
+          R5
+        </button>
+      </div>
     </div>
   );
 }

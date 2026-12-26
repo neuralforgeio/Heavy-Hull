@@ -25,4 +25,3 @@ Suara otomatis aktif pada interaksi pertama tanpa tombol mute. Taruh file Anda d
 
 ## Kredit Model 3D
 - **Container Ship** oleh [RM02](https://sketchfab.com/RM02) di Sketchfab — Lisensi **CC-BY-4.0** (https://creativecommons.org/licenses/by/4.0/).
-# Heavy-Hull

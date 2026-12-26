@@ -475,26 +475,7 @@ export function ContainerShip({ shipRef }: ContainerShipProps) {
       if (Math.abs(p.speed) < 0.025) p.speed = 0;
     }
 
-    // 4. Kemudi gabungan
-    const kbRudder = (kb.left ? 1 : 0) - (kb.right ? 1 : 0);
-    if (kbRudder !== 0) {
-      store.setWheelTarget(THREE.MathUtils.clamp(latestStore.wheelTarget + kbRudder * cfg.rudderSpeed * dt, -1, 1));
-    } else if (!latestStore.wheelDragging && Math.abs(latestStore.wheelTarget) > 0.002) {
-      const step = cfg.rudderReturnSpeed * dt;
-      const next = Math.abs(latestStore.wheelTarget) <= step ? 0 : latestStore.wheelTarget - Math.sign(latestStore.wheelTarget) * step;
-      store.setWheelTarget(next);
-    }
-
-    const desiredRudder = useGameStore.getState().wheelTarget;
-    const rudderRate = Math.abs(desiredRudder) > Math.abs(p.rudderNormalized) ? cfg.rudderSpeed * 1.4 : cfg.rudderReturnSpeed * 1.2;
-    const maxStep = rudderRate * dt;
-    p.rudderNormalized = THREE.MathUtils.clamp(
-      p.rudderNormalized + THREE.MathUtils.clamp(desiredRudder - p.rudderNormalized, -maxStep, maxStep),
-      -1,
-      1
-    );
-
-    // 5. Vektor sumbu lokal kapal, arus laut, dan angin
+    // 4. Vektor sumbu lokal kapal, arus laut, dan angin (dipakai juga untuk beban hidrodinamika kemudi)
     const windSpeedMs = env.windBaseSpeedMs + Math.sin(t * 0.14) * 1.1;
     const windDirRad = env.windDirRad + Math.sin(t * 0.05) * 0.22;
     const currentSpeedUnits = env.currentSpeedUnits;
@@ -504,6 +485,47 @@ export function ContainerShip({ shipRef }: ContainerShipProps) {
     const fwdZ = Math.cos(p.heading);
     const portX = Math.cos(p.heading);
     const portZ = -Math.sin(p.heading);
+
+    // 4b. Helm Order (hold-position default realistis) & laju mesin kemudi SOLAS (~3.2°/dtk)
+    const kbRudder = (kb.left ? 1 : 0) - (kb.right ? 1 : 0);
+    if (kbRudder !== 0) {
+      store.setWheelTarget(THREE.MathUtils.clamp(latestStore.wheelTarget + kbRudder * 0.42 * dt, -1, 1));
+    } else if (
+      latestStore.steeringAutoCenter &&
+      !latestStore.wheelDragging &&
+      Math.abs(latestStore.wheelTarget) > 0.002
+    ) {
+      const autoStep = 0.22 * dt;
+      const next =
+        Math.abs(latestStore.wheelTarget) <= autoStep
+          ? 0
+          : latestStore.wheelTarget - Math.sign(latestStore.wheelTarget) * autoStep;
+      store.setWheelTarget(next);
+    }
+
+    const desiredRudder = useGameStore.getState().wheelTarget;
+    // Hambatan arus silang pada daun kemudi: saat arus deras menekan sisi berlawanan,
+    // gerak kembali ke 0° melambat dan bisa tertahan tipis beberapa persen.
+    const crossCurr = Math.sin(currentDirRad) * portX + Math.cos(currentDirRad) * portZ;
+    const currLoad = Math.min(1, Math.abs(crossCurr) * currentSpeedUnits * 2.1);
+    const solasRate = 0.135; // ~4.7°/dtk (terasa berat & mekanis sesuai SOLAS)
+    const isReturning = Math.abs(desiredRudder) < Math.abs(p.rudderNormalized);
+    const currentPenalty = isReturning ? 1 - currLoad * 0.45 : 1;
+    const maxStep = Math.max(0.05, solasRate * currentPenalty) * dt;
+
+    // Jika perintah tepat 0° namun arus silang kuat, kemudi sesekali menyangkut tipis (1–3%)
+    let effectiveDesired = desiredRudder;
+    if (Math.abs(desiredRudder) < 0.005 && currLoad > 0.35 && Math.abs(p.speed) > 0.6) {
+      const hangSign = crossCurr >= 0 ? 1 : -1;
+      const hangMag = 0.012 + Math.abs(Math.sin(t * 0.65)) * 0.018 * currLoad;
+      effectiveDesired = hangSign * hangMag;
+    }
+
+    p.rudderNormalized = THREE.MathUtils.clamp(
+      p.rudderNormalized + THREE.MathUtils.clamp(effectiveDesired - p.rudderNormalized, -maxStep, maxStep),
+      -1,
+      1
+    );
 
     const currVx = Math.sin(currentDirRad) * currentSpeedUnits;
     const currVz = Math.cos(currentDirRad) * currentSpeedUnits;

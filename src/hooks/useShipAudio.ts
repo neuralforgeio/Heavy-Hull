@@ -301,19 +301,22 @@ export function useShipAudio() {
       const ratio = Math.min(1, Math.abs(speedUnits) / SHIP_CONFIG.physics.maxForwardSpeed);
       const now = nodes.ctx.currentTime;
 
+      const aud = state.audioSettings;
+      nodes.masterGain.gain.setTargetAtTime(AUDIO_CONFIG.masterVolume * aud.master, now, 0.1);
+
       const targetEngineVol =
-        AUDIO_CONFIG.engineBaseVolume +
-        ratio * (AUDIO_CONFIG.engineMaxVolume - AUDIO_CONFIG.engineBaseVolume);
+        (AUDIO_CONFIG.engineBaseVolume +
+          ratio * (AUDIO_CONFIG.engineMaxVolume - AUDIO_CONFIG.engineBaseVolume)) * aud.engine;
       nodes.engineGain.gain.setTargetAtTime(targetEngineVol, now, 0.12);
 
-      // Update volume klakson secara live bila pengguna zoom in/out saat horn berbunyi
-      const targetHornVol = computeHornGain(state.cameraDistance);
+      // Update volume klakson secara live bila pengguna zoom in/out atau ubah slider audio
+      const targetHornVol = computeHornGain(state.cameraDistance) * aud.horn * aud.master;
       nodes.hornGain.gain.setTargetAtTime(targetHornVol, now, 0.08);
 
       // Klakson peringatan otomatis AI-USS (bunyi saat dekat/mendekat, berhenti saat sudah jauh)
       const aiActive = shipPhysicsBridge.aiHornActive;
       const aiDist = shipPhysicsBridge.aiHornDistance;
-      const aiVol = aiActive ? computeHornGain(aiDist) * 0.92 : 0;
+      const aiVol = aiActive ? computeHornGain(aiDist) * 0.92 * aud.horn * aud.master : 0;
       nodes.aiHornGain.gain.setTargetAtTime(aiVol, now, aiActive ? 0.08 : 0.16);
       if (nodes.hasHornFile && nodes.aiHornEl) {
         if (aiActive && nodes.aiHornEl.paused) {
@@ -341,7 +344,7 @@ export function useShipAudio() {
         nodes.engineFilter.frequency.setTargetAtTime(105 + ratio * 155, now, 0.15);
       }
 
-      const targetOceanVol = AUDIO_CONFIG.oceanVolume * (0.85 + ratio * 0.65);
+      const targetOceanVol = AUDIO_CONFIG.oceanVolume * (0.85 + ratio * 0.65) * aud.ocean;
       nodes.oceanGain.gain.setTargetAtTime(targetOceanVol, now, 0.2);
     }, 80);
 

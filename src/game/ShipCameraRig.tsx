@@ -49,11 +49,18 @@ export function ShipCameraRig({ shipRef }: ShipCameraRigProps) {
         controls.target.z += dz;
       }
 
+      const isMenu = useGameStore.getState().screen === 'menu';
+      const menuShiftX = isMenu ? -12 : 0;
+      const desiredTargetY = isMenu ? targetY + 1.5 : targetY;
+
       controls.target.y = THREE.MathUtils.lerp(
         controls.target.y,
-        targetY,
+        desiredTargetY,
         GAME_CONFIG.camera.followLerp
       );
+      if (isMenu) {
+        controls.target.x = THREE.MathUtils.lerp(controls.target.x, ship.position.x + menuShiftX, 0.04);
+      }
 
       prevShipPos.current.set(ship.position.x, ship.position.y, ship.position.z);
       controls.update();

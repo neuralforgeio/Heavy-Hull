@@ -270,16 +270,40 @@ export function AiCarrierShip({ playerShipRef }: AiCarrierShipProps) {
       b.sinkDepth = Math.min(7.5, b.sinkDepth + dt * 0.36);
     }
 
-    // 1. Pilih waypoint patroli acak yang jauhnya nyaman dari pemain & dari posisi saat ini
+    // 1. Tentukan waypoint sesuai perintah Radio HT (patrol / kawal kiri / kanan / depan / jaga jarak)
+    const aiOrder = useGameStore.getState().aiOrder;
     const distToWp = Math.hypot(a.waypointX - a.x, a.waypointZ - a.z);
     const distToPlayer = Math.hypot(px - a.x, pz - a.z);
-    a.waypointTimer -= dt;
-    if (distToWp < 48 || a.waypointTimer <= 0 || distToPlayer > AI_SHIP_CONFIG.patrolRadius * 1.2) {
-      const wpAngle = Math.random() * Math.PI * 2;
-      const wpDist = AI_SHIP_CONFIG.avoidanceRadius * 1.25 + Math.random() * (AI_SHIP_CONFIG.patrolRadius - AI_SHIP_CONFIG.avoidanceRadius);
-      a.waypointX = px + Math.sin(wpAngle) * wpDist;
-      a.waypointZ = pz + Math.cos(wpAngle) * wpDist;
-      a.waypointTimer = 20 + Math.random() * 14;
+    const pHead = shipPhysicsBridge.player.heading;
+    const pFwdX = Math.sin(pHead);
+    const pFwdZ = Math.cos(pHead);
+    const pPortX = Math.cos(pHead);
+    const pPortZ = -Math.sin(pHead);
+
+    if (aiOrder === 'escort_port') {
+      a.waypointX = px + pPortX * 88 + pFwdX * 26;
+      a.waypointZ = pz + pPortZ * 88 + pFwdZ * 26;
+    } else if (aiOrder === 'escort_starboard') {
+      a.waypointX = px - pPortX * 88 + pFwdX * 26;
+      a.waypointZ = pz - pPortZ * 88 + pFwdZ * 26;
+    } else if (aiOrder === 'escort_ahead') {
+      a.waypointX = px + pFwdX * 125;
+      a.waypointZ = pz + pFwdZ * 125;
+    } else if (aiOrder === 'keep_clear') {
+      const awayX = a.x - px;
+      const awayZ = a.z - pz;
+      const awayLen = Math.max(1, Math.hypot(awayX, awayZ));
+      a.waypointX = px + (awayX / awayLen) * 245;
+      a.waypointZ = pz + (awayZ / awayLen) * 245;
+    } else {
+      a.waypointTimer -= dt;
+      if (distToWp < 48 || a.waypointTimer <= 0 || distToPlayer > AI_SHIP_CONFIG.patrolRadius * 1.2) {
+        const wpAngle = Math.random() * Math.PI * 2;
+        const wpDist = AI_SHIP_CONFIG.avoidanceRadius * 1.25 + Math.random() * (AI_SHIP_CONFIG.patrolRadius - AI_SHIP_CONFIG.avoidanceRadius);
+        a.waypointX = px + Math.sin(wpAngle) * wpDist;
+        a.waypointZ = pz + Math.cos(wpAngle) * wpDist;
+        a.waypointTimer = 20 + Math.random() * 14;
+      }
     }
 
     // 2. Penghindaran tabrakan dengan arah belok TERKUNCI (tidak berputar di tempat!)
