@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.5.0] - 2026-12-26
+
+### Ditambahkan
+- **Suara Manusia Neural Bahasa Indonesia (`/api/tts`)**: Vercel Serverless Function & Vite middleware berbasis `msedge-tts` (`id-ID-ArdiNeural` & `id-ID-GadisNeural`) menggantikan Google browser TTS.
+- **5 Daratan & Pelabuhan Indonesia** dengan mercusuar CC0, crane STS, gudang, kontainer, dan beacon dermaga aktif — jarak tempuh tepat ±5 menit antar port berurutan (`#01 → #03 ≈ 10 menit`), berada di peta `500 km × 500 km`.
+- **Radar Navigasi SOLAS Interaktif**: Zoom `1.5–100 km`, klik pelabuhan langsung untuk menarik garis rute putus-putus, prediksi alur seluruh kapal, serta **auto-belok kanan matematis (`solasRouting.ts` / COLREGs Rule 15–16)** agar lewat aman di belakang buritan kapal AI yang memotong.
+- **Model Kapal Indonesia CC0 Asli**: Ferry (`indonesian_ferry.glb`), Tanker Minyak (`oil_tanker.glb`), Tanker LNG (`lng_tanker.glb`), Tugboat Penyelamat (`harbor_tugboat.glb`), dan Mercusuar (`lighthouse.glb`).
+- **Nomor IMO 7-Digit Unik** untuk setiap kapal + live **lalu lintas komunikasi antar kapal & pelabuhan (`CH 16`)**.
+- **Kolisi N×N Seluruh Kapal & Dermaga (`collisionSolver.ts`)** + siaran darurat **`MAYDAY`** otomatis lengkap dengan koordinat **LS/BT** dan jarak ke pelabuhan terdekat (seluruh kapal AI & `AI-USS` wajib datang menolong; `AI-USS` tidak pernah bersandar).
+- **Unit Test Baru**: 39/39 pengujian lulus (`collisionSolver.test.ts`, `solasRouting.test.ts`, `geoCoords.test.ts`).
+
+### Diperbaiki
+- **Kamera Off-Center**: Mengembalikan target orbit kamera tepat ke pusat kapal saat berpindah dari menu ke permainan.
+- **Laut Kotak-Kotak**: Menghapus `vnoise()` bilinear pada shader air dan menggantinya dengan turunan gelombang kapiler analitik `C∞` + 2D Simplex Noise (`snoise`).
+- **Tampilan Keadaan Laut Acak**: Ombak bervariasi (Datar / Sedang / Tinggi, paling sering Sedang → Tinggi) yang memengaruhi kecepatan dan gerak hanyut kapal.
+- **Instrumen ROT**: Membatasi tampilan belok agar tidak bertumpuk dengan kemiringan kapal (`MarineInstrument.tsx`).
+
 Proyek ini mengikuti [Semantic Versioning](https://semver.org/lang/id/).
 
 ## [0.4.0] - 2026-12-26

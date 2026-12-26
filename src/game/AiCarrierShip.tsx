@@ -367,8 +367,14 @@ export function AiCarrierShip({ playerShipRef }: AiCarrierShipProps) {
       gs.setAiCloseEscort(false);
     }
 
-    // Perbarui waypoint patroli / keep_clear
-    if (aiOrder === 'keep_clear') {
+    // Prioritas SOLAS: jika ada kapal lain tenggelam (Mayday), AI-USS wajib meluncur menolong!
+    const activeMayday = gs.maydayAlert;
+    const isRescuingMayday = Boolean(activeMayday && activeMayday.active && activeMayday.vesselId !== 'ai-uss');
+    // Perbarui waypoint patroli / keep_clear / rescue (AI-USS tidak pernah bersandar di dermaga)
+    if (isRescuingMayday && activeMayday) {
+      a.waypointX = activeMayday.posX + 55;
+      a.waypointZ = activeMayday.posZ + 35;
+    } else if (aiOrder === 'keep_clear') {
       const awayX = a.x - px;
       const awayZ = a.z - pz;
       const awayLen = Math.max(1, Math.hypot(awayX, awayZ));
@@ -388,8 +394,9 @@ export function AiCarrierShip({ playerShipRef }: AiCarrierShipProps) {
     }
 
     // 3. Hitung perintah Autopilot nyata (Throttle + Kemudi + Bow/Stern Thruster!)
+    const effectiveOrder = aiOrder === 'rescue' || isRescuingMayday ? 'patrol' : aiOrder;
     const helm = computeAiHelmCommand({
-      order: aiOrder,
+      order: effectiveOrder,
       aiX: a.x,
       aiZ: a.z,
       aiHeading: a.heading,
@@ -717,6 +724,7 @@ export function AiCarrierShip({ playerShipRef }: AiCarrierShipProps) {
       setAiShip({
         name: AI_SHIP_CONFIG.name,
         htNumber: AI_SHIP_CONFIG.htNumber,
+        imoNumber: AI_SHIP_CONFIG.imoNumber,
         posX: a.x,
         posZ: a.z,
         headingDeg,

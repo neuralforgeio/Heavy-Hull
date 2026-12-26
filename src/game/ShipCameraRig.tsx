@@ -11,12 +11,15 @@ interface ShipCameraRigProps {
 }
 
 /**
- * Kamera OrbitControls yang otomatis mengikuti perpindahan kapal
- * dan melaporkan jarak kamera ke store (untuk volume klakson berbasis jarak).
+ * Kamera OrbitControls yang SELALU mengorbit TEPAT di tengah-tengah kapal pemain!
+ * - Saat di menu utama, target sedikit digeser agar kapal tampil apik di kanan kartu menu.
+ * - Begitu pemain mulai bermain (`screen === 'playing'`), target kamera langsung dikembalikan
+ *   tepat ke pusat (x, z) kapal sehingga kapal tidak pernah melenceng ke pinggir layar.
  */
 export function ShipCameraRig({ shipRef }: ShipCameraRigProps) {
   const controlsRef = useRef<ComponentRef<typeof OrbitControls>>(null);
   const prevShipPos = useRef(new THREE.Vector3());
+  const prevScreenRef = useRef<string>('menu');
   const lastDistRef = useRef(0);
   const initialized = useRef(false);
   const { camera } = useThree();
@@ -26,11 +29,15 @@ export function ShipCameraRig({ shipRef }: ShipCameraRigProps) {
     const controls = controlsRef.current;
     if (!ship || !controls) return;
 
+    const screen = useGameStore.getState().screen;
+    const isMenu = screen === 'menu';
     const targetY = ship.position.y + GAME_CONFIG.camera.targetHeightOffset;
 
     if (!initialized.current) {
       prevShipPos.current.set(ship.position.x, ship.position.y, ship.position.z);
-      controls.target.set(ship.position.x, targetY, ship.position.z);
+      prevScreenRef.current = screen;
+      const startOffsetX = isMenu ? -10 : 0;
+      controls.target.set(ship.position.x + startOffsetX, targetY, ship.position.z);
       camera.position.set(
         ship.position.x + GAME_CONFIG.camera.initialOffset[0],
         targetY + GAME_CONFIG.camera.initialOffset[1],
@@ -41,7 +48,6 @@ export function ShipCameraRig({ shipRef }: ShipCameraRigProps) {
     } else {
       const dx = ship.position.x - prevShipPos.current.x;
       const dz = ship.position.z - prevShipPos.current.z;
-
       if (Math.abs(dx) > 1e-6 || Math.abs(dz) > 1e-6) {
         camera.position.x += dx;
         camera.position.z += dz;
@@ -49,19 +55,32 @@ export function ShipCameraRig({ shipRef }: ShipCameraRigProps) {
         controls.target.z += dz;
       }
 
-      const isMenu = useGameStore.getState().screen === 'menu';
-      const menuShiftX = isMenu ? -12 : 0;
-      const desiredTargetY = isMenu ? targetY + 1.5 : targetY;
+      // Saat transisi dari menu ke gameplay, tarik target kamera TEPAT ke tengah kapal!
+      const desiredTargetX = isMenu ? ship.position.x - 10 : ship.position.x;
+      const desiredTargetZ = ship.position.z;
+      const desiredTargetY = isMenu ? targetY + 1.4 : targetY;
+
+      const centerLerp = prevScreenRef.current === 'menu' && !isMenu ? 0.35 : 0.18;
+      const shiftX = desiredTargetX - controls.target.x;
+      const shiftZ = desiredTargetZ - controls.target.z;
+
+      if (Math.abs(shiftX) > 0.005 || Math.abs(shiftZ) > 0.005) {
+        controls.target.x += shiftX * centerLerp;
+        controls.target.z += shiftZ * centerLerp;
+        camera.position.x += shiftX * centerLerp;
+        camera.position.z += shiftZ * centerLerp;
+      } else {
+        controls.target.x = desiredTargetX;
+        controls.target.z = desiredTargetZ;
+      }
 
       controls.target.y = THREE.MathUtils.lerp(
         controls.target.y,
         desiredTargetY,
         GAME_CONFIG.camera.followLerp
       );
-      if (isMenu) {
-        controls.target.x = THREE.MathUtils.lerp(controls.target.x, ship.position.x + menuShiftX, 0.04);
-      }
 
+      prevScreenRef.current = screen;
       prevShipPos.current.set(ship.position.x, ship.position.y, ship.position.z);
       controls.update();
     }

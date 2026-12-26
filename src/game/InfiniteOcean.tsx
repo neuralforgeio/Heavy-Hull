@@ -2,15 +2,16 @@ import { useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { GAME_CONFIG } from '../config/gameConfig';
-import { OCEAN_WAVES } from '../config/oceanConfig';
+import { OCEAN_WAVES, sampleSeaState } from '../config/oceanConfig';
 import { useGameStore } from '../store/useGameStore';
 import { shipPhysicsBridge } from './shipPhysicsBridge';
 import { TRAFFIC_CONTAINER_FLEET } from './trafficFleet';
 
 const WAVE_COUNT = 8;
-const FLEET_COUNT = TRAFFIC_CONTAINER_FLEET.length; // 5 kapal kontainer AI
+const FLEET_COUNT = TRAFFIC_CONTAINER_FLEET.length;
 
 const COMMON_GLSL = /* glsl */ `
+  uniform float uSeaScale;
   uniform vec2 uWaveDirs[${WAVE_COUNT}];
   uniform float uWaveAmps[${WAVE_COUNT}];
   uniform float uWaveFreqs[${WAVE_COUNT}];
@@ -32,10 +33,6 @@ const COMMON_GLSL = /* glsl */ `
     return 18.0 + t * 74.0;
   }
 
-  /**
-   * Perpindahan ombak Gerstner / Trochoidal 8-komponen dengan normal analitis
-   * dan nilai Jacobian untuk membentuk whitecap/buih pada puncak ombak curam.
-   */
   void evalGerstner(
     vec2 p,
     float t,
@@ -53,8 +50,8 @@ const COMMON_GLSL = /* glsl */ `
       if (i >= waveLimit) break;
       vec2 d = uWaveDirs[i];
       float k = uWaveFreqs[i];
-      float a = uWaveAmps[i];
-      float qa = uWaveSteep[i];
+      float a = uWaveAmps[i] * uSeaScale;
+      float qa = uWaveSteep[i] * uSeaScale;
       float phase = dot(p, d) * k + t * uWaveSpeeds[i] + uWavePhases[i];
       float c = cos(phase);
       float s = sin(phase);
@@ -78,12 +75,9 @@ const COMMON_GLSL = /* glsl */ `
     }
 
     normal = normalize(cross(binormal, tangent));
-    crestFoam = clamp((jacobian - 0.14) * 1.65, 0.0, 1.0);
+    crestFoam = clamp((jacobian - 0.12) * 1.55, 0.0, 1.0);
   }
 
-  /**
-   * Interaksi lambung-air (bow mound, Kelvin V-wake, depresi lambung, dan buih garis air).
-   */
   vec2 hullDisplacement(vec2 p, vec4 hull, vec2 dims, float t) {
     vec2 rel = p - hull.xy;
     float quickDist = length(rel);
@@ -103,23 +97,21 @@ const COMMON_GLSL = /* glsl */ `
       * exp(-abs(ed - 1.16) * 2.0)
       * (0.14 + speedMag * 0.34);
 
-    // Bow wave (gelombang haluan menonjol)
     float bowZ = localZ - dims.x * 0.84;
     float bowMound = exp(-(bowZ * bowZ) / (dims.y * 3.6) - (localX * localX) / (dims.y * 3.1))
       * speedMag * 0.72;
 
-    // Lengan gelombang Kelvin V-wake di belakang haluan
     float kelvinFoam = 0.0;
     float behindBow = dims.x * 0.75 - localZ;
     if (behindBow > 0.0 && behindBow < dims.x * 3.0) {
       float wakeSpread = dims.y * 0.82 + behindBow * 0.31;
       float edgeDist = abs(abs(localX) - wakeSpread);
       float arm = exp(-(edgeDist * edgeDist) / 4.2) * exp(-behindBow / (dims.x * 1.85));
-      kelvinFoam = arm * speedMag * 0.85;
+      kelvinFoam = arm * speedMag * 0.82;
     }
 
-    float waterlineFoam = exp(-pow(ed - 1.01, 2.0) * 16.0) * (0.30 + speedMag * 0.56);
-    float foamMask = clamp(waterlineFoam + bowMound * 0.55 + kelvinFoam, 0.0, 1.0);
+    float waterlineFoam = exp(-pow(ed - 1.01, 2.0) * 16.0) * (0.28 + speedMag * 0.56);
+    float foamMask = clamp(waterlineFoam + bowMound * 0.52 + kelvinFoam, 0.0, 1.0);
     return vec2(sinkZone + ringWave + bowMound, foamMask);
   }
 `;
@@ -132,13 +124,11 @@ const VERTEX_SHADER = /* glsl */ `
   varying float vWaveHeight;
   varying float vCrestFoam;
   varying float vHullFoam;
-  varying vec2 vOrigXZ;
 
   ${COMMON_GLSL}
 
   void main() {
     vec4 worldPosition = modelMatrix * vec4(position, 1.0);
-    vOrigXZ = worldPosition.xz;
 
     vec3 disp;
     vec3 gNormal;
@@ -188,82 +178,107 @@ const FRAGMENT_SHADER = /* glsl */ `
   varying float vWaveHeight;
   varying float vCrestFoam;
   varying float vHullFoam;
-  varying vec2 vOrigXZ;
 
   ${COMMON_GLSL}
 
-  // Hash & Value Noise cepat untuk detail riak mikro dan pola renda buih laut (FBM)
-  float hash21(vec2 p) {
-    p = fract(p * vec2(123.34, 456.21));
-    p += dot(p, p + 45.32);
-    return fract(p.x * p.y);
+  // 2D Simplex Noise (Ashima Arts) — kisi segitiga halus tanpa artefak kotak-kotak sama sekali!
+  vec3 mod289(vec3 x) { return x - floor(x * (1.0 / 289.0)) * 289.0; }
+  vec2 mod289(vec2 x) { return x - floor(x * (1.0 / 289.0)) * 289.0; }
+  vec3 permute(vec3 x) { return mod289(((x * 34.0) + 1.0) * x); }
+
+  float snoise(vec2 v) {
+    const vec4 C = vec4(
+      0.211324865405187,  // (3.0 - sqrt(3.0)) / 6.0
+      0.366025403784439,  // 0.5 * (sqrt(3.0) - 1.0)
+     -0.577350269189626,  // -1.0 + 2.0 * C.x
+      0.024390243902439   // 1.0 / 41.0
+    );
+    vec2 i  = floor(v + dot(v, C.yy));
+    vec2 x0 = v - i + dot(i, C.xx);
+    vec2 i1 = (x0.x > x0.y) ? vec2(1.0, 0.0) : vec2(0.0, 1.0);
+    vec4 x12 = x0.xyxy + C.xxzz;
+    x12.xy -= i1;
+    i = mod289(i);
+    vec3 p = permute(permute(i.y + vec3(0.0, i1.y, 1.0)) + i.x + vec3(0.0, i1.x, 1.0));
+    vec3 m = max(0.5 - vec3(dot(x0, x0), dot(x12.xy, x12.xy), dot(x12.zw, x12.zw)), 0.0);
+    m = m * m;
+    m = m * m;
+    vec3 x = 2.0 * fract(p * C.www) - 1.0;
+    vec3 h = abs(x) - 0.5;
+    vec3 ox = floor(x + 0.5);
+    vec3 a0 = x - ox;
+    m *= 1.79284291400159 - 0.85373472095314 * (a0 * a0 + h * h);
+    vec3 g;
+    g.x  = a0.x  * x0.x  + h.x  * x0.y;
+    g.yz = a0.yz * x12.xz + h.yz * x12.yw;
+    return 130.0 * dot(m, g);
   }
 
-  float vnoise(vec2 p) {
-    vec2 i = floor(p);
-    vec2 f = fract(p);
-    vec2 u = f * f * (3.0 - 2.0 * f);
-    float a = hash21(i);
-    float b = hash21(i + vec2(1.0, 0.0));
-    float c = hash21(i + vec2(0.0, 1.0));
-    float d = hash21(i + vec2(1.0, 1.0));
-    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
-  }
-
-  float fbm(vec2 p) {
+  float simplexFbm(vec2 p) {
     float val = 0.0;
     float amp = 0.5;
     mat2 rot = mat2(0.80, 0.60, -0.60, 0.80);
     for (int i = 0; i < 4; i++) {
-      val += amp * vnoise(p);
-      p = rot * p * 2.04 + vec2(17.1, 31.7);
+      val += amp * (0.5 + 0.5 * snoise(p));
+      p = rot * p * 2.07 + vec2(13.7, 29.3);
       amp *= 0.5;
     }
     return val;
   }
 
-  float microRippleHeight(vec2 p, float t) {
-    vec2 uv1 = p * 0.24 + vec2(t * 0.48, -t * 0.31);
-    vec2 uv2 = p * 0.46 + vec2(-t * 0.62, t * 0.41);
-    float h = vnoise(uv1) * 0.62 + vnoise(uv2) * 0.38;
-    if (uUltra == 1) {
-      vec2 uv3 = p * 0.96 + vec2(t * 0.95, t * 0.58);
-      vec2 uv4 = p * 1.92 + vec2(-t * 1.25, -t * 0.86);
-      h += vnoise(uv3) * 0.24 + vnoise(uv4) * 0.12;
+  /**
+   * Normal riak kapiler ANALITIS murni (turunan sinus terotasi di sudut irasional):
+   * Secara matematis 100% halus (C∞) tanpa kisi / kotak-kotak di sudut mana pun!
+   */
+  vec3 computeAnalyticalRippleGrad(vec2 p, float t, float camDist) {
+    float distFade = 1.0 - smoothstep(80.0, 560.0, camDist);
+    float scale = (0.35 + 0.65 * distFade) * (0.55 + 0.45 * uSeaScale);
+    vec2 grad = vec2(0.0);
+
+    // 6 gelombang kapiler terotasi (standar) + 2 mikro-riak cepat (ultra)
+    const vec2 dirs[8] = vec2[8](
+      vec2( 0.932,  0.362),
+      vec2( 0.371,  0.928),
+      vec2(-0.487,  0.873),
+      vec2(-0.952,  0.306),
+      vec2(-0.825, -0.565),
+      vec2( 0.211, -0.977),
+      vec2( 0.742, -0.670),
+      vec2(-0.629, -0.777)
+    );
+    const float freqs[8]  = float[8](0.29, 0.43, 0.67, 0.98, 1.41, 2.05, 2.93, 4.17);
+    const float speeds[8] = float[8](1.52, 1.89, 2.34, 2.86, 3.45, 4.12, 4.91, 5.83);
+    const float amps[8]   = float[8](0.12, 0.088, 0.062, 0.044, 0.029, 0.020, 0.013, 0.0085);
+
+    int count = uUltra == 1 ? 8 : 5;
+    for (int i = 0; i < 8; i++) {
+      if (i >= count) break;
+      vec2 d = dirs[i];
+      float k = freqs[i];
+      float phase = dot(p, d) * k + t * speeds[i];
+      float dh = cos(phase) * amps[i] * k;
+      grad += d * dh;
     }
-    return h;
+
+    // Sentuhan simplex noise sangat lembut untuk memecah simetri gelombang
+    float warp = snoise(p * 0.14 + vec2(t * 0.12, -t * 0.09)) * 0.032;
+    grad *= scale;
+    grad += vec2(warp, -warp * 0.7) * distFade;
+
+    return vec3(-grad.x, 1.0, -grad.y);
   }
 
-  vec3 computeOceanNormal(vec2 p, float t, float camDist) {
-    // Redam amplitudo riak mikro pada jarak jauh untuk mencegah shimmer/aliasing
-    float distFade = 1.0 - smoothstep(65.0, 480.0, camDist);
-    float eps = uUltra == 1 ? 0.28 : 0.46;
-    float hC = microRippleHeight(p, t);
-    float hX = microRippleHeight(p + vec2(eps, 0.0), t);
-    float hZ = microRippleHeight(p + vec2(0.0, eps), t);
-    float strength = (uUltra == 1 ? 0.28 : 0.18) * (0.28 + 0.72 * distFade);
-    vec3 microN = normalize(vec3((hC - hX) * strength / eps, 1.0, (hC - hZ) * strength / eps));
-
-    // Gabungkan normal Gerstner analitis dengan riak mikro
-    vec3 baseN = normalize(vBaseNormal);
-    return normalize(vec3(baseN.x + microN.x * 0.72, baseN.y, baseN.z + microN.z * 0.72));
-  }
-
-  // Warna pantulan langit realistis + halo matahari + kilatan awan halus
   vec3 sampleSkyReflection(vec3 reflDir, vec3 sunDir) {
     float elev = clamp(reflDir.y, 0.0, 1.0);
-    vec3 sky = mix(uSkyHorizon, uSkyZenith, pow(elev, 0.52));
-    // Pita kabut hangat tipis dekat cakrawala
+    vec3 sky = mix(uSkyHorizon, uSkyZenith, pow(elev, 0.54));
     float horizonGlow = exp(-elev * 9.0);
-    sky = mix(sky, vec3(0.86, 0.91, 0.95), horizonGlow * 0.45);
-    // Halo matahari di refleksi langit
+    sky = mix(sky, vec3(0.86, 0.92, 0.96), horizonGlow * 0.45);
     float sunDot = max(dot(reflDir, sunDir), 0.0);
-    sky += uSunColor * (pow(sunDot, 22.0) * 0.26 + pow(sunDot, 240.0) * 1.45);
-    // Awan tipis prosedural
+    sky += uSunColor * (pow(sunDot, 22.0) * 0.25 + pow(sunDot, 240.0) * 1.4);
     if (uUltra == 1 && reflDir.y > 0.04) {
-      vec2 cloudUv = reflDir.xz / (reflDir.y + 0.22) * 1.35 + vec2(uTime * 0.008, -uTime * 0.005);
-      float cMask = smoothstep(0.56, 0.84, fbm(cloudUv));
-      sky = mix(sky, vec3(0.96, 0.97, 0.99), cMask * 0.28 * smoothstep(0.04, 0.28, reflDir.y));
+      vec2 cloudUv = reflDir.xz / (reflDir.y + 0.22) * 1.35 + vec2(uTime * 0.007, -uTime * 0.004);
+      float cMask = smoothstep(0.54, 0.82, simplexFbm(cloudUv));
+      sky = mix(sky, vec3(0.96, 0.98, 1.0), cMask * 0.26 * smoothstep(0.04, 0.28, reflDir.y));
     }
     return sky;
   }
@@ -274,65 +289,56 @@ const FRAGMENT_SHADER = /* glsl */ `
     vec3 viewDir = viewVec / max(camDist, 0.001);
     vec3 sunDir = normalize(uSunDir);
 
-    vec3 normal = computeOceanNormal(vWorldPos.xz, uTime, camDist);
+    vec3 baseN = normalize(vBaseNormal);
+    vec3 rippleN = normalize(computeAnalyticalRippleGrad(vWorldPos.xz, uTime, camDist));
+    vec3 normal = normalize(vec3(baseN.x + rippleN.x * 0.82, baseN.y, baseN.z + rippleN.z * 0.82));
+
     vec3 reflDir = reflect(-viewDir, normal);
     reflDir.y = max(reflDir.y, 0.02);
 
-    // 1. Penyerapan cahaya Beer-Lambert berbasis kedalaman laut nyata
+    // 1. Beer-Lambert depth absorption
     float depth = seaDepth(vWorldPos.xz);
     float depthNorm = clamp((depth - 18.0) / 74.0, 0.0, 1.0);
     vec3 bodyColor = mix(uShallowTint, uMidTint, smoothstep(0.0, 0.45, depthNorm));
     bodyColor = mix(bodyColor, uDeepTint, smoothstep(0.40, 1.0, depthNorm));
 
-    // Efek gelap di lembah ombak agar kedalaman gelombang 3D terasa dramatis
-    float troughShade = smoothstep(-1.9, 1.4, vWaveHeight);
-    bodyColor *= mix(0.68, 1.12, troughShade);
+    float troughShade = smoothstep(-2.2, 1.6, vWaveHeight);
+    bodyColor *= mix(0.64, 1.14, troughShade);
 
-    // 2. Subsurface Scattering (SSS): cahaya matahari menembus tipisnya puncak ombak warna toska-zamrud
-    float sssAngle = pow(clamp(dot(viewDir, -sunDir + normal * 0.45), 0.0, 1.0), 3.2);
-    float sssHeight = smoothstep(-0.35, 1.75, vWaveHeight);
+    // 2. Subsurface Scattering (SSS) toska-zamrud pada puncak gelombang
+    float sssAngle = pow(clamp(dot(viewDir, -sunDir + normal * 0.45), 0.0, 1.0), 3.0);
+    float sssHeight = smoothstep(-0.35, 1.8, vWaveHeight);
     float sssTerm = (sssAngle * 0.72 + 0.28) * sssHeight * (1.0 - depthNorm * 0.48);
-    vec3 sssTint = vec3(0.05, 0.54, 0.62);
-    vec3 waterColor = mix(bodyColor, sssTint, clamp(sssTerm * 0.55, 0.0, 0.62));
+    vec3 waterColor = mix(bodyColor, vec3(0.05, 0.56, 0.64), clamp(sssTerm * 0.56, 0.0, 0.62));
 
-    // 3. Schlick Fresnel fisik (F0 = 0.02 untuk air laut IOR 1.333)
+    // 3. Schlick Fresnel fisik
     float ndotv = clamp(dot(normal, viewDir), 0.0, 1.0);
-    float fresnel = 0.02 + 0.98 * pow(1.0 - ndotv, 4.6);
+    float fresnel = 0.02 + 0.98 * pow(1.0 - ndotv, 4.5);
     vec3 skyRefl = sampleSkyReflection(reflDir, sunDir);
     vec3 color = mix(waterColor, skyRefl, clamp(fresnel * 0.92, 0.0, 0.94));
 
-    // 4. Specular matahari dual-lobe (kilatan tajam + jalur glitter lebar di puncak riak)
+    // 4. Specular matahari dual-lobe (smooth tanpa pola kotak!)
     vec3 halfVec = normalize(sunDir + viewDir);
     float ndoth = max(dot(normal, halfVec), 0.0);
-    float specSharp = pow(ndoth, 520.0);
-    float specGlint = pow(ndoth, 110.0);
-    float specBroad = pow(ndoth, 24.0);
-    float glitterNoise = uUltra == 1
-      ? smoothstep(0.42, 0.92, vnoise(vWorldPos.xz * 1.45 + vec2(uTime * 1.8, -uTime * 1.2)))
-      : 0.75;
-    color += uSunColor * (
-      specSharp * (1.85 + glitterNoise * 1.45) +
-      specGlint * 0.48 +
-      specBroad * 0.075
-    );
+    float specSharp = pow(ndoth, 420.0);
+    float specGlint = pow(ndoth, 96.0);
+    float specBroad = pow(ndoth, 22.0);
+    color += uSunColor * (specSharp * 2.1 + specGlint * 0.52 + specBroad * 0.08);
 
-    // 5. Whitecap / breaking crest foam bertekstur renda FBM + buih sekitar lambung semua kapal
-    float foamNoise1 = fbm(vWorldPos.xz * 0.22 + vec2(uTime * 0.14, -uTime * 0.09));
-    float foamNoise2 = vnoise(vWorldPos.xz * 0.85 - vec2(uTime * 0.26, uTime * 0.18));
-    float lacyPattern = smoothstep(0.32, 0.78, foamNoise1 * 0.7 + foamNoise2 * 0.3);
+    // 5. Whitecap / breaking crest foam memakai Simplex FBM (bebas kotak-kotak!)
+    float foamN1 = simplexFbm(vWorldPos.xz * 0.21 + vec2(uTime * 0.13, -uTime * 0.08));
+    float foamN2 = 0.5 + 0.5 * snoise(vWorldPos.xz * 0.78 - vec2(uTime * 0.24, uTime * 0.17));
+    float lacyPattern = smoothstep(0.35, 0.80, foamN1 * 0.68 + foamN2 * 0.32);
 
-    float waveFoamRaw = smoothstep(0.18, 0.85, vCrestFoam) * smoothstep(0.25, 1.55, vWaveHeight);
+    float waveFoamRaw = smoothstep(0.16, 0.82, vCrestFoam) * smoothstep(0.22, 1.6, vWaveHeight) * clamp(uSeaScale, 0.35, 1.35);
     float crestWhitecap = waveFoamRaw * (0.42 + 0.78 * lacyPattern);
-    // Buih lambung tetap pekat di waterline namun menyebar berpola renda di Kelvin wake
-    float hullFoamTextured = vHullFoam * (0.55 + 0.55 * foamNoise2);
+    float hullFoamTextured = vHullFoam * (0.58 + 0.48 * foamN2);
     float totalFoam = clamp(crestWhitecap + hullFoamTextured * 0.92, 0.0, 0.94);
 
-    // Pencahayaan difus lembut pada buih putih agar menyatu dengan cahaya matahari
     float foamLight = 0.72 + 0.28 * clamp(dot(normal, sunDir), 0.0, 1.0);
-    vec3 foamColor = vec3(0.92, 0.96, 0.99) * foamLight;
-    color = mix(color, foamColor, totalFoam);
+    color = mix(color, vec3(0.92, 0.96, 0.99) * foamLight, totalFoam);
 
-    // 6. Kabut perspektif atmosfer menyatu halus dengan cakrawala langit
+    // 6. Kabut cakrawala
     float fogFactor = smoothstep(uFogNear, uFogFar, camDist);
     color = mix(color, uFogColor, fogFactor);
 
@@ -344,14 +350,6 @@ interface InfiniteOceanProps {
   shipRef: React.RefObject<THREE.Group>;
 }
 
-/**
- * Permukaan laut ULTRA realistis dengan:
- * - 8 gelombang Gerstner / Trochoidal tersinkronisasi 100% dengan fisika daya apung kapal (CPU)
- * - Normal analitis + multi-octave animated micro-ripple normal detail
- * - Beer-Lambert depth absorption + Turquoise Subsurface Scattering (SSS)
- * - Schlick Fresnel sky/cloud/sun-halo reflection & dual-lobe GGX sun glitter path
- * - FBM lacy whitecap foam + Kelvin V-wake & bow waves untuk pemain, AI-USS, & 5 kapal kontainer
- */
 export function InfiniteOcean({ shipRef }: InfiniteOceanProps) {
   const meshRef = useRef<THREE.Mesh>(null);
   const oceanQuality = useGameStore((s) => s.oceanQuality);
@@ -361,6 +359,7 @@ export function InfiniteOcean({ shipRef }: InfiniteOceanProps) {
   const uniforms = useMemo(
     () => ({
       uTime: { value: 0 },
+      uSeaScale: { value: 1.0 },
       uWaveLimit: { value: isUltra ? 8 : 4 },
       uUltra: { value: isUltra ? 1 : 0 },
       uWaveDirs: {
@@ -411,7 +410,9 @@ export function InfiniteOcean({ shipRef }: InfiniteOceanProps) {
   );
 
   useFrame((state) => {
-    uniforms.uTime.value = state.clock.getElapsedTime();
+    const t = state.clock.getElapsedTime();
+    uniforms.uTime.value = t;
+    uniforms.uSeaScale.value = sampleSeaState(t).waveScale;
     uniforms.uWaveLimit.value = isUltra ? 8 : 4;
     uniforms.uUltra.value = isUltra ? 1 : 0;
 

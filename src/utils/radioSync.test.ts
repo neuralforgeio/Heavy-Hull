@@ -68,7 +68,10 @@ test('every vessel has a unique HT number and working channel', () => {
   assert.equal(numbers.size, RADIO_VESSELS.length);
   assert.equal(channels.size, RADIO_VESSELS.length);
   assert.equal(findVesselByHtNumber('2406')?.id, 'ai-uss');
-  assert.equal(findVesselByHtNumber('#9014')?.id, 'vts-pelabuhan');
+  assert.equal(findVesselByHtNumber('9001')?.id, 'port-priok');
+  assert.equal(findVesselByHtNumber('9401013'), undefined); // pemain sendiri
+  const imos = new Set(RADIO_VESSELS.map((v) => v.imoNumber));
+  assert.equal(imos.size, RADIO_VESSELS.length, 'Setiap kapal & pelabuhan wajib punya nomor IMO/kode unik');
   assert.equal(filterVesselsByQuery('3108').length, 1);
 });
 
@@ -93,9 +96,9 @@ test('resolveMaleVoicePitch shifts female Google Bahasa Indonesia cleanly to mal
 });
 
 test('all 5 AI container traffic ships are registered in the HT directory with unique channels', () => {
-  assert.equal(TRAFFIC_CONTAINER_FLEET.length, 5);
+  assert.equal(TRAFFIC_CONTAINER_FLEET.length, 6);
   for (const ship of TRAFFIC_CONTAINER_FLEET) {
     assert.equal(findVesselByHtNumber(ship.htNumber)?.id, ship.id);
   }
-  assert.equal(RADIO_VESSELS.length, 8);
+  assert.equal(RADIO_VESSELS.length, 12);
 });

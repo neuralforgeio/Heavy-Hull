@@ -8,8 +8,11 @@ import type {
   HudPanelTransform,
   HudTemplate,
   IncomingRadioCall,
+  MaydayAlert,
+  RadioChatterEntry,
   RadioMessage,
   RadioSessionState,
+  RouteAvoidanceStatus,
   OceanQuality,
   ShipTelemetry,
   TrafficShipTelemetry,
@@ -149,6 +152,13 @@ interface GameState {
   steeringAutoCenter: boolean;
   aiOrder: AiOrder;
   incomingCall: IncomingRadioCall | null;
+  maydayAlert: MaydayAlert | null;
+  radioChatter: RadioChatterEntry[];
+  dockingPortId: string | null;
+  routePortId: string | null;
+  routeAutopilot: boolean;
+  routeStatus: RouteAvoidanceStatus | null;
+  seaStateLabel: string;
   aiCloseEscort: boolean;
   telemetry: ShipTelemetry;
   aiShip: AiShipTelemetry;
@@ -185,6 +195,13 @@ interface GameState {
   setSteeringAutoCenter: (enabled: boolean) => void;
   setAiOrder: (order: AiOrder) => void;
   setIncomingCall: (call: IncomingRadioCall | null) => void;
+  setMaydayAlert: (alert: MaydayAlert | null) => void;
+  appendRadioChatter: (entry: RadioChatterEntry) => void;
+  setDockingPortId: (portId: string | null) => void;
+  setRoutePortId: (portId: string | null) => void;
+  setRouteAutopilot: (active: boolean) => void;
+  setRouteStatus: (status: RouteAvoidanceStatus | null) => void;
+  setSeaStateLabel: (label: string) => void;
   setAiCloseEscort: (active: boolean) => void;
   setTelemetry: (telemetry: ShipTelemetry) => void;
   setAiShip: (aiShip: AiShipTelemetry) => void;
@@ -236,6 +253,8 @@ const INITIAL_AI_FLEET: TrafficShipTelemetry[] = TRAFFIC_CONTAINER_FLEET.map((cf
   id: cfg.id,
   name: cfg.name,
   htNumber: cfg.htNumber,
+  imoNumber: cfg.imoNumber,
+  modelType: cfg.vesselTypeLabel,
   posX: cfg.spawnOffsetX,
   posZ: cfg.spawnOffsetZ,
   headingDeg: ((-cfg.initialHeadingRad * 180) / Math.PI % 360 + 360) % 360,
@@ -244,6 +263,9 @@ const INITIAL_AI_FLEET: TrafficShipTelemetry[] = TRAFFIC_CONTAINER_FLEET.map((cf
   bearingDeg: ((-Math.atan2(cfg.spawnOffsetX, cfg.spawnOffsetZ) * 180) / Math.PI % 360 + 360) % 360,
   color: cfg.radarColor,
   avoiding: false,
+  hullDamagePct: 0,
+  sinking: false,
+  rescuing: false,
 }));
 
 export const useGameStore = create<GameState>((set) => ({
@@ -262,6 +284,13 @@ export const useGameStore = create<GameState>((set) => ({
   steeringAutoCenter: false,
   aiOrder: 'patrol',
   incomingCall: null,
+  maydayAlert: null,
+  radioChatter: [],
+  dockingPortId: null,
+  routePortId: null,
+  routeAutopilot: true,
+  routeStatus: null,
+  seaStateLabel: 'Sedang',
   aiCloseEscort: false,
   telemetry: {
     speedUnits: 0,
@@ -334,6 +363,7 @@ export const useGameStore = create<GameState>((set) => ({
   aiShip: {
     name: 'AI-USS',
     htNumber: '2406',
+    imoNumber: '9652404',
     posX: 240,
     posZ: 180,
     headingDeg: 95,
@@ -456,6 +486,13 @@ export const useGameStore = create<GameState>((set) => ({
   setSteeringAutoCenter: (steeringAutoCenter) => set({ steeringAutoCenter }),
   setAiOrder: (aiOrder) => set({ aiOrder }),
   setIncomingCall: (incomingCall) => set({ incomingCall }),
+  setMaydayAlert: (maydayAlert) => set({ maydayAlert }),
+  appendRadioChatter: (entry) => set((state) => ({ radioChatter: [...state.radioChatter.slice(-23), entry] })),
+  setDockingPortId: (dockingPortId) => set({ dockingPortId, routePortId: dockingPortId }),
+  setRoutePortId: (routePortId) => set({ routePortId, dockingPortId: routePortId }),
+  setRouteAutopilot: (routeAutopilot) => set({ routeAutopilot }),
+  setRouteStatus: (routeStatus) => set({ routeStatus }),
+  setSeaStateLabel: (seaStateLabel) => set({ seaStateLabel }),
   setAiCloseEscort: (aiCloseEscort) => set({ aiCloseEscort }),
   setTelemetry: (telemetry) => set({ telemetry }),
   setAiShip: (aiShip) => set({ aiShip }),
@@ -520,5 +557,9 @@ export const useGameStore = create<GameState>((set) => ({
       aiOrder: 'patrol',
       aiCloseEscort: false,
       incomingCall: null,
+      maydayAlert: null,
+      dockingPortId: null,
+      routePortId: null,
+      routeStatus: null,
     })),
 }));

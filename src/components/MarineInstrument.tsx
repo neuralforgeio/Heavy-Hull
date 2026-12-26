@@ -26,8 +26,9 @@ export function MarineInstrument() {
   const stwDisplay = Math.abs(tel.speedKnots).toFixed(1);
   const sogDisplay = Math.abs(tel.sogKnots).toFixed(1);
   const needleAngle = -tel.rudder * 58;
-  const rotAbs = Math.abs(tel.rotDegPerMin);
-  const rotText = rotAbs < 0.8 ? '0°/m' : `${tel.rotDegPerMin > 0 ? 'KN' : 'KR'} ${Math.round(rotAbs)}°/m`;
+  const rotClamped = Math.max(-99, Math.min(99, tel.rotDegPerMin));
+  const rotAbs = Math.abs(rotClamped);
+  const rotText = rotAbs < 0.8 ? '0°/m' : `${rotClamped > 0 ? 'KN' : 'KR'} ${Math.round(rotAbs)}°`;
   const heelAbs = Math.abs(tel.heelDeg);
   const heelText = heelAbs < 0.15 ? '0.0°' : `${tel.heelDeg > 0 ? 'KR' : 'KN'} ${heelAbs.toFixed(1)}°`;
   const depthText = `${Math.round(tel.depthMeters)} m`;

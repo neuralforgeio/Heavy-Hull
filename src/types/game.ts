@@ -13,7 +13,7 @@ export type AppScreen = 'menu' | 'playing';
 export type HudTemplate = 'pc' | 'mobile' | 'tablet';
 export type HudPanelId = 'radar' | 'instrument' | 'wheel' | 'thruster' | 'throttle';
 export type OceanQuality = 'standar' | 'ultra';
-export type AiOrder = 'patrol' | 'escort_port' | 'escort_starboard' | 'escort_ahead' | 'keep_clear';
+export type AiOrder = 'patrol' | 'escort_port' | 'escort_starboard' | 'escort_ahead' | 'keep_clear' | 'rescue';
 
 export interface HudPanelTransform {
   x: number;
@@ -28,6 +28,12 @@ export interface AudioSettings {
   horn: number;   // 0..1
 }
 
+export interface RadioVoiceStyle {
+  voice: 'id-ID-ArdiNeural' | 'id-ID-GadisNeural';
+  pitch: string;
+  rate: string;
+}
+
 export interface RadioMessage {
   id: number;
   sender: 'player' | 'ai' | 'system';
@@ -37,13 +43,43 @@ export interface RadioMessage {
   decision?: 'accepted' | 'rejected' | 'info' | 'warning';
 }
 
+export interface RadioChatterEntry {
+  id: number;
+  fromId: string;
+  fromName: string;
+  fromImo: string;
+  toName: string;
+  channel: string;
+  text: string;
+  time: string;
+  kind: 'chatter' | 'port' | 'solas' | 'mayday';
+  voiceStyle?: RadioVoiceStyle;
+}
+
+export interface MaydayAlert {
+  id: number;
+  vesselId: string;
+  vesselName: string;
+  imoNumber: string;
+  latLabel: string;
+  lonLabel: string;
+  nearestPortName: string;
+  nearestPortKm: string;
+  posX: number;
+  posZ: number;
+  speechText: string;
+  displayText: string;
+  active: boolean;
+}
+
 export type IncomingCallReason =
   | 'random_pass'
   | 'random_overtake'
   | 'random_greet'
   | 'sudden_stop'
   | 'collision_apology'
-  | 'collision_angry';
+  | 'collision_angry'
+  | 'mayday';
 
 export interface IncomingRadioCall {
   id: number;
@@ -133,6 +169,7 @@ export interface ShipTelemetry {
 export interface AiShipTelemetry {
   name: string;
   htNumber: string;
+  imoNumber: string;
   posX: number;
   posZ: number;
   headingDeg: number;
@@ -152,6 +189,8 @@ export interface TrafficShipTelemetry {
   id: string;
   name: string;
   htNumber: string;
+  imoNumber: string;
+  modelType: string;
   posX: number;
   posZ: number;
   headingDeg: number;
@@ -160,4 +199,21 @@ export interface TrafficShipTelemetry {
   bearingDeg: number;
   color: string;
   avoiding: boolean;
+  hullDamagePct: number;
+  sinking: boolean;
+  rescuing: boolean;
+}
+
+export interface RouteAvoidanceStatus {
+  portId: string;
+  portName: string;
+  berthNumber: string;
+  distanceKm: string;
+  etaLabel: string;
+  avoiding: boolean;
+  starboardDeflectionDeg: number;
+  threatName: string | null;
+  tcpaSec: number | null;
+  detourX: number | null;
+  detourZ: number | null;
 }

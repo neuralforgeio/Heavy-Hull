@@ -1,21 +1,21 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { estimateTravelSeconds, findPortById, formatEtaLabel, getPortBerthTarget } from '../config/portsConfig';
 import { useGameStore } from '../store/useGameStore';
 import type { AiOrder, RadioMessage } from '../types/game';
 import { describeAssistSideId, resolveAssistSide } from '../utils/radioAssist';
 import {
-  PLAYER_RADIO_IDENTITY,
-  RADIO_VESSELS,
   filterVesselsByQuery,
   findVesselByHtNumber,
   findVesselById,
+  PLAYER_RADIO_IDENTITY,
+  RADIO_VESSELS,
 } from '../utils/radioDirectory';
 import type { RadioVesselEntry } from '../utils/radioDirectory';
 import { canStartSpeaking } from '../utils/radioSync';
 import type { TurnState } from '../utils/radioSync';
 import {
   formatHeadingDigitsId,
-  getRankedBrowserVoices,
-  hasBrowserIndonesianVoice,
+  playRadioClick,
   speakRadioLineSynced,
   stopRadioSpeech,
 } from '../utils/radioVoice';
@@ -29,221 +29,214 @@ const ORDER_LABELS: Record<AiOrder, string> = {
   patrol: 'Patroli Bebas',
   escort_port: 'Kawal Sisi Kiri',
   escort_starboard: 'Kawal Sisi Kanan',
-  escort_ahead: 'Di Depan Haluan',
-  keep_clear: 'Jaga Jarak Aman',
+  escort_ahead: 'Kawal Depan Haluan',
+  keep_clear: 'Menjaga Jarak',
+  rescue: 'Penyelamatan Mayday',
 };
 
 const AI_USS_QUICK_COMMANDS: { label: string; text: string }[] = [
-  { label: 'Papasan Kiri-Kiri', text: 'AI-USS, di sini Container Voyage. Bagaimana rencana haluan Anda? Meminta papasan lambung kiri ketemu lambung kiri. Ganti.' },
-  { label: 'Kawal Kiri', text: 'AI-USS, mohon bergeser dan kawal dari sisi kiri lambung kami. Ganti.' },
+  { label: 'Papasan Kiri-Kiri', text: 'AI-USS, kita sepakat papasan lambung kiri ketemu lambung kiri. Ganti.' },
+  { label: 'Kawal Kiri', text: 'AI-USS, mohon bergeser ke sisi kiri lambung kami. Ganti.' },
   { label: 'Kawal Kanan', text: 'AI-USS, mohon bergeser ke sisi kanan lambung kami. Ganti.' },
-  { label: 'Depan Haluan', text: 'AI-USS, tolong ambil posisi di depan haluan kami. Ganti.' },
-  { label: 'Jaga Jarak', text: 'AI-USS, mohon menjauh dan jaga jarak aman. Ganti.' },
-  { label: 'Cek Status', text: 'AI-USS, laporkan posisi, haluan depan, dan kecepatan saat ini. Ganti.' },
-  { label: 'Patroli Bebas', text: 'AI-USS, silakan kembali patroli bebas. Ganti.' },
-  { label: 'Kebocoran Lambung', text: 'AI-USS, kami mendeteksi kebocoran lambung, mohon segera merapat memakai thruster untuk membantu kami. Ganti.' },
-  { label: 'Mesin Bermasalah', text: 'AI-USS, ada gangguan pada mesin utama kami, mohon pantau posisi kami. Ganti.' },
-  { label: 'Semua Aman', text: 'AI-USS, semua aman di kapal kami, kondisi lambung dan mesin stabil. Ganti.' },
-  { label: 'Selesai', text: 'AI-USS, dimengerti, terima kasih atas kerja samanya. Container Voyage, selesai.' },
+  { label: 'Depan Haluan', text: 'AI-USS, mohon buka jalan di depan haluan kami. Ganti.' },
+  { label: 'Jaga Jarak', text: 'AI-USS, tolong jaga jarak aman dari kapal kami. Ganti.' },
+  { label: 'Cek Status', text: 'AI-USS, mohon laporan kecepatan, haluan, dan kondisi mesin. Ganti.' },
+  { label: 'Patroli Bebas', text: 'AI-USS, terima kasih. Silakan kembali ke patroli bebas. Ganti.' },
+  { label: 'Kebocoran Lambung', text: 'AI-USS, kami mengalami kebocoran lambung, mohon segera mengawal. Ganti.' },
+  { label: 'Mesin Bermasalah', text: 'AI-USS, mesin utama kami bermasalah, tolong dekati sisi kami. Ganti.' },
+  { label: 'Selesai', text: 'Terima kasih AI-USS, komunikasi selesai.' },
 ];
 
-const DEFAULT_CONTAINER_QUICK_COMMANDS = (name: string): { label: string; text: string }[] => [
-  { label: 'Cek Rute', text: `${name}, di sini Container Voyage. Mohon info rute dan kecepatan Anda saat ini. Ganti.` },
-  { label: 'Info Ombak & Arus', text: `${name}, bagaimana kondisi ombak dan arus laut di jalur Anda? Ganti.` },
-  { label: 'Koordinasi Papasan', text: `${name}, mohon konfirmasi jarak aman saat kita berpapasan nanti. Ganti.` },
-  { label: 'Salam Pelayaran', text: `${name}, semoga pelayaran lancar di sektor ini. Ganti.` },
-  { label: 'Selesai', text: `${name}, dimengerti, terima kasih. Container Voyage, selesai.` },
+const DEFAULT_SHIP_QUICK_COMMANDS = (ship: RadioVesselEntry): { label: string; text: string }[] => [
+  { label: 'Cek Posisi', text: `${ship.name} IMO ${ship.imoNumber}, mohon laporan posisi, haluan, dan kecepatan. Ganti.` },
+  { label: 'Papasan Kiri', text: `${ship.name}, mohon papasan lambung kiri ketemu kiri sesuai SOLAS. Ganti.` },
+  { label: 'Jaga Jarak', text: `${ship.name}, tolong jaga jarak aman dari haluan kami. Ganti.` },
+  { label: 'Info Ombak', text: `${ship.name}, bagaimana kondisi ombak dan arus di jalur Anda? Ganti.` },
+  { label: 'Selesai', text: `Terima kasih ${ship.name}, Container Voyage selesai.` },
 ];
 
-const OTHER_VESSEL_QUICK_COMMANDS: Record<string, { label: string; text: string }[]> = {
-  'mv-nusantara': DEFAULT_CONTAINER_QUICK_COMMANDS('MV Nusantara'),
-  'mv-samudera': DEFAULT_CONTAINER_QUICK_COMMANDS('MV Samudera'),
-  'mv-garuda': DEFAULT_CONTAINER_QUICK_COMMANDS('MV Garuda'),
-  'mv-sriwijaya': DEFAULT_CONTAINER_QUICK_COMMANDS('MV Sriwijaya'),
-  'mv-kartika': DEFAULT_CONTAINER_QUICK_COMMANDS('MV Kartika'),
-  'km-baruna': [
-    { label: 'Siaga Bantuan', text: 'KM Baruna, mohon konfirmasi kesiagaan kapal tunda dan tim SAR Anda. Ganti.' },
-    { label: 'Cek Posisi', text: 'KM Baruna, laporkan status jangkauan saat ini. Ganti.' },
-    { label: 'Selesai', text: 'KM Baruna, terima kasih atas kesiagaannya. Container Voyage, selesai.' },
-  ],
-  'vts-pelabuhan': [
-    { label: 'Info Cuaca', text: 'VTS Pelabuhan, mohon laporan cuaca, angin, dan arus laut terbaru. Ganti.' },
-    { label: 'Cek Kanal', text: 'VTS Pelabuhan, Container Voyage melakukan cek radio di kanal satu empat. Ganti.' },
-    { label: 'Izin Melintas', text: 'VTS Pelabuhan, mohon arahan jalur pelayaran aman di sektor ini. Ganti.' },
-    { label: 'Selesai', text: 'VTS Pelabuhan, dimengerti dan terima kasih. Container Voyage, selesai.' },
-  ],
-};
+const PORT_QUICK_COMMANDS = (port: RadioVesselEntry): { label: string; text: string }[] => [
+  { label: `Izin Sandar #${port.berthNumber}`, text: `${port.name}, di sini Container Voyage IMO ${PLAYER_RADIO_IDENTITY.imoNumber}. Mohon izin sandar di Dermaga nomor ${port.berthNumber}. Ganti.` },
+  { label: 'Cek Antrean', text: `${port.name}, bagaimana kondisi antrean lalu lintas dermaga saat ini? Ganti.` },
+  { label: 'Cek Cuaca & Ombak', text: `${port.name}, mohon laporan ombak, angin, dan arus di pintu masuk pelabuhan. Ganti.` },
+  { label: 'Batalkan Sandar', text: `${port.name}, mohon izin membatalkan permintaan sandar sementara. Ganti.` },
+  { label: 'Selesai', text: `Terima kasih ${port.name}, Container Voyage selesai.` },
+];
 
 function nowTime(): string {
-  return new Date().toTimeString().slice(0, 5);
+  const d = new Date();
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((r) => window.setTimeout(r, ms));
+function normalize(text: string): string {
+  return text.toLowerCase().trim();
 }
 
-function classifyAiUssIntent(
-  msg: string
-): AiOrder | 'status' | 'passing' | 'close' | 'ok' | 'leak' | 'engine' | 'sorry_ack' | 'chat' {
-  const s = msg.toLowerCase();
-  if (s.includes('bocor') || s.includes('kebocoran') || s.includes('darurat') || s.includes('tolong')) return 'leak';
-  if (s.includes('mesin') && (s.includes('masalah') || s.includes('ganggu') || s.includes('rusak'))) return 'engine';
-  if (s.includes('maaf') || s.includes('salah')) return 'sorry_ack';
-  if (s.includes('aman') || s.includes('baik') || s.includes('stabil')) return 'ok';
-  if (s.includes('selesai') || s.includes('terima kasih') || s.includes('out')) return 'close';
-  if (s.includes('papasan') || s.includes('rencana haluan')) return 'passing';
-  if (s.includes('status') || s.includes('posisi') || s.includes('lapor') || s.includes('kecepatan') || s.includes('dimana')) {
-    return 'status';
-  }
-  if (s.includes('kiri') || s.includes('port')) return 'escort_port';
+function detectIntent(text: string): string {
+  const s = normalize(text);
+  if (s.includes('bocor') || s.includes('leak') || s.includes('miring') || s.includes('tenggelam') || s.includes('mayday')) return 'damage_help';
+  if (s.includes('mesin') && (s.includes('mati') || s.includes('rusak') || s.includes('masalah'))) return 'engine_help';
+  if (s.includes('belakang') || s.includes('depan') || s.includes('ahead')) return 'escort_ahead';
   if (s.includes('kanan') || s.includes('starboard')) return 'escort_starboard';
-  if (s.includes('depan') || s.includes('haluan')) return 'escort_ahead';
-  if (s.includes('jauh') || s.includes('jarak') || s.includes('minggir') || s.includes('hindar')) return 'keep_clear';
-  if (s.includes('patroli') || s.includes('bebas') || s.includes('normal')) return 'patrol';
-  return 'chat';
+  if (s.includes('kiri') || s.includes('port')) return 'escort_port';
+  if (s.includes('kawal') || s.includes('tolong') || s.includes('bantu') || s.includes('dekat')) return 'assist';
+  if (s.includes('jaga jarak') || s.includes('jauh') || s.includes('clear')) return 'keep_clear';
+  if (s.includes('patroli') || s.includes('bebas') || s.includes('kembali')) return 'patrol';
+  if (s.includes('status') || s.includes('posisi') || s.includes('laporan')) return 'status';
+  if (s.includes('selesai') || s.includes('terima kasih') || s.includes('out')) return 'signoff';
+  return 'general';
 }
 
-function buildAiUssResponse(
-  intent: ReturnType<typeof classifyAiUssIntent>,
-  rawPlayerText: string
-): {
-  text: string;
-  decision: 'accepted' | 'rejected' | 'info' | 'warning';
+function buildAiUssReply(userMsg: string): {
+  reply: string;
+  decision: RadioMessage['decision'];
   nextOrder?: AiOrder;
   enableCloseEscort?: boolean;
-  clearCollisionAlert?: boolean;
 } {
   const state = useGameStore.getState();
   const ai = state.aiShip;
-  const distKm = (ai.distanceMeters / 1000).toFixed(2);
-  const dmg = Math.round(ai.hullDamagePct);
-  const hdgDigits = formatHeadingDigitsId(ai.headingDeg);
-  const brgDigits = formatHeadingDigitsId(ai.bearingDeg);
+  const tel = state.telemetry;
+  const intent = detectIntent(userMsg);
+  const currentSide = resolveAssistSide(userMsg, state.aiOrder);
+  const sideLabel = describeAssistSideId(currentSide);
 
-  if (intent === 'leak') {
-    const assistSide = resolveAssistSide(rawPlayerText, state.aiOrder);
-    const sideText = describeAssistSideId(assistSide);
+  if (intent === 'damage_help' || intent === 'engine_help') {
     return {
+      reply: `Diterima dengan jelas Container Voyage. AI-USS langsung bergerak merapat untuk mengawal di ${sideLabel} menggunakan thruster. Ganti.`,
       decision: 'accepted',
-      nextOrder: assistSide,
+      nextOrder: currentSide,
       enableCloseEscort: true,
-      clearCollisionAlert: true,
-      text: `Diterima darurat! AI-USS segera merapat dan berjaga ${sideText} lambung Anda memakai thruster samping tanpa membunyikan klakson. Tetap tenang, aktifkan pompa bilga, kami siaga membantu Anda. Ganti.`,
     };
   }
-  if (intent === 'engine') {
-    const assistSide = resolveAssistSide(rawPlayerText, state.aiOrder);
-    const sideText = describeAssistSideId(assistSide);
+  if (intent === 'escort_port' || intent === 'escort_starboard' || intent === 'escort_ahead') {
+    const nextOrder: AiOrder = intent;
     return {
+      reply: `Diterima! AI-USS mengarahkan haluan dan thruster untuk mengawal di ${describeAssistSideId(nextOrder)}. Ganti.`,
       decision: 'accepted',
-      nextOrder: assistSide,
+      nextOrder,
       enableCloseEscort: true,
-      clearCollisionAlert: true,
-      text: `Siap, dimengerti. Kami menurunkan laju dan berhenti tenang ${sideText} untuk mengawasi dan membantu perbaikan mesin Anda. Ganti.`,
     };
   }
-  if (intent === 'sorry_ack') {
+  if (intent === 'assist') {
     return {
-      decision: 'info',
-      text: 'Diterima Container Voyage. Mari sama-sama menjaga jarak aman dan memantau radar agar pelayaran tetap selamat. Ganti.',
+      reply: `Siap membantu! AI-USS segera merapat di ${sideLabel} Anda dan tetap siaga patroli. Ganti.`,
+      decision: 'accepted',
+      nextOrder: currentSide,
+      enableCloseEscort: true,
     };
   }
-  if (intent === 'ok') {
+  if (intent === 'keep_clear') {
     return {
-      decision: 'info',
+      reply: 'Diterima. AI-USS segera menjauh menjaga jarak aman dari alur Anda. Ganti.',
+      decision: 'accepted',
+      nextOrder: 'keep_clear',
       enableCloseEscort: false,
-      text: 'Syukurlah semua aman di Container Voyage. Kami tetap siaga memantau kanal nol enam jika Anda membutuhkan bantuan. Ganti.',
-    };
-  }
-  if (intent === 'close') {
-    return {
-      decision: 'info',
-      text: 'Container Voyage, dimengerti dan terima kasih kembali. Selamat berlayar dengan aman. AI-USS, selesai.',
-    };
-  }
-  if (intent === 'passing') {
-    return {
-      decision: 'accepted',
-      nextOrder: 'escort_port',
-      clearCollisionAlert: true,
-      text: `Container Voyage, di sini AI-USS. Haluan kami ${hdgDigits} derajat, laju ${Math.round(ai.speedKnots)} knot. Setuju papasan lambung kiri ketemu lambung kiri. Ganti.`,
-    };
-  }
-  if (intent === 'status') {
-    const thrustInfo = ai.usingThrusters ? 'Thruster samping sedang aktif.' : 'Thruster samping siaga.';
-    return {
-      decision: 'info',
-      text: `Diterima. AI-USS berjarak ${distKm} kilometer, baringan ${brgDigits} derajat, haluan ${hdgDigits} derajat, kecepatan ${ai.speedKnots.toFixed(1)} knot, kerusakan ${dmg} persen. ${thrustInfo} Mode ${ORDER_LABELS[state.aiOrder]}. Ganti.`,
     };
   }
   if (intent === 'patrol') {
     return {
+      reply: 'Diterima. AI-USS kembali patroli bebas di perairan ini. Ganti.',
       decision: 'accepted',
       nextOrder: 'patrol',
       enableCloseEscort: false,
-      text: 'Siap, dimengerti. AI-USS kembali melanjutkan patroli bebas. Ganti.',
     };
   }
-  if (intent === 'chat') {
+  if (intent === 'status') {
+    const hdg = formatHeadingDigitsId(ai.headingDeg);
+    const km = (ai.distanceMeters / 1000).toFixed(2);
     return {
+      reply: `Laporan AI-USS IMO ${ai.imoNumber}. Haluan ${hdg} derajat, kecepatan ${ai.speedKnots.toFixed(1)} knot, jarak ${km} kilometer. Ombak saat ini ${state.seaStateLabel.toLowerCase()}. Ganti.`,
       decision: 'info',
-      text: 'AI-USS mendengar jelas di kanal nol enam. Silakan sampaikan permintaan kawal kiri, kawal kanan, jaga jarak, laporan darurat, atau cek status. Ganti.',
     };
   }
-
-  const okTexts: Record<Exclude<AiOrder, 'patrol'>, string> = {
-    escort_port: 'Diterima! AI-USS mengarahkan haluan dan thruster untuk mengawal di sisi kiri lambung Anda. Ganti.',
-    escort_starboard: 'Diterima! AI-USS bergeser mengawal dan berhenti siaga di sisi kanan lambung Anda. Ganti.',
-    escort_ahead: 'Siap diterima! AI-USS bergerak mengambil posisi di depan haluan Anda. Ganti.',
-    keep_clear: 'Dimengerti! AI-USS segera menjauh dan memperlebar jarak aman dari kapal Anda. Ganti.',
-  };
-
+  if (intent === 'signoff') {
+    return {
+      reply: 'Diterima, Container Voyage. AI-USS tetap siaga di kanal enam belas. Selamat berlayar, selesai.',
+      decision: 'info',
+    };
+  }
   return {
-    decision: 'accepted',
-    nextOrder: intent,
-    enableCloseEscort: intent === 'escort_port' || intent === 'escort_starboard' || intent === 'escort_ahead',
-    clearCollisionAlert: intent !== 'keep_clear',
-    text: okTexts[intent],
+    reply: `AI-USS menerima pesan Anda. Kondisi laut ${state.seaStateLabel.toLowerCase()}, angin ${tel.windSpeedMs.toFixed(1)} meter per detik. Ganti.`,
+    decision: 'info',
   };
 }
 
-function buildOtherVesselReply(vessel: RadioVesselEntry, userMsg: string): string {
-  const s = userMsg.toLowerCase();
+function buildPortOrShipReply(
+  vessel: RadioVesselEntry,
+  userMsg: string
+): { reply: string; decision: RadioMessage['decision'] } {
   const state = useGameStore.getState();
   const tel = state.telemetry;
+  const s = normalize(userMsg);
+
+  if (vessel.isPort && vessel.portId) {
+    const port = findPortById(vessel.portId);
+    if (!port) {
+      return { reply: `${vessel.name} menerima pesan Anda. Ganti.`, decision: 'info' };
+    }
+    if (s.includes('batal')) {
+      state.setDockingPortId(null);
+      return {
+        reply: `Baik Container Voyage, izin sandar di Dermaga nomor ${port.berthNumber} dibatalkan sementara. Ganti.`,
+        decision: 'info',
+      };
+    }
+    if (s.includes('sandar') || s.includes('izin') || s.includes('dermaga') || s.includes('merapat')) {
+      const berth = getPortBerthTarget(port);
+      const etaSec = estimateTravelSeconds(tel.posX, tel.posZ, berth.x, berth.z);
+      const distKm = ((Math.hypot(berth.x - tel.posX, berth.z - tel.posZ) * 4) / 1000).toFixed(1);
+      state.setDockingPortId(port.id);
+      return {
+        reply: `Izin sandar diberikan! Silakan menuju ${port.name} Dermaga nomor ${port.berthNumber}. Jarak ${distKm} kilometer, estimasi waktu ${formatEtaLabel(etaSec)}. Garis panduan sudah aktif di radar Anda. Ganti.`,
+        decision: 'accepted',
+      };
+    }
+    if (s.includes('antrean') || s.includes('lalu lintas')) {
+      return {
+        reply: `${port.name} mengonfirmasi dermaga nomor ${port.berthNumber} sedang kosong dan siap menerima kapal kontainer Anda. Ganti.`,
+        decision: 'info',
+      };
+    }
+    if (s.includes('cuaca') || s.includes('ombak') || s.includes('angin') || s.includes('arus')) {
+      return {
+        reply: `Laporan ${port.name}: kondisi ombak ${state.seaStateLabel.toLowerCase()}, angin ${tel.windSpeedMs.toFixed(1)} meter per detik, arus ${tel.currentSpeedKt.toFixed(1)} knot. Harap gunakan thruster saat mendekati dermaga. Ganti.`,
+        decision: 'info',
+      };
+    }
+    if (s.includes('selesai') || s.includes('terima kasih')) {
+      return { reply: `Terima kasih kembali Container Voyage. ${port.name}, selesai.`, decision: 'info' };
+    }
+    return {
+      reply: `Di sini ${port.name} Dermaga nomor ${port.berthNumber}. Katakan minta izin sandar agar kami aktifkan jalur radar ke dermaga kami. Ganti.`,
+      decision: 'info',
+    };
+  }
+
+  // Kapal AI lainnya (Ferry, Tanker Minyak, Tanker LNG, Tugboat, Kontainer)
   const fleetShip = state.aiFleet.find((f) => f.id === vessel.id);
+  const distKm = fleetShip ? (fleetShip.distanceMeters / 1000).toFixed(2) : '0.80';
+  const hdgText = fleetShip ? formatHeadingDigitsId(fleetShip.headingDeg) : 'nol nol nol';
+  const spdText = fleetShip ? fleetShip.speedKnots.toFixed(1) : '8.0';
 
-  if (vessel.id === 'vts-pelabuhan') {
-    if (s.includes('cuaca') || s.includes('angin') || s.includes('arus')) {
-      return `Container Voyage, di sini VTS Pelabuhan. Kecepatan angin ${tel.windSpeedMs.toFixed(1)} meter per detik dari arah ${formatHeadingDigitsId(tel.windDirDeg)} derajat. Arus laut ${tel.currentSpeedKt.toFixed(1)} knot menuju ${formatHeadingDigitsId(tel.currentDirDeg)} derajat. Tetap waspada dan jaga jarak aman. Ganti.`;
-    }
-    if (s.includes('selesai') || s.includes('terima kasih')) {
-      return 'Container Voyage, diterima. VTS Pelabuhan tetap siaga di kanal satu empat. Selamat berlayar. Ganti.';
-    }
-    return 'Container Voyage, sinyal Anda diterima jelas lima per lima di kanal satu empat. Jalur sektor Anda terpantau lancar. Ganti.';
+  if (s.includes('ombak') || s.includes('arus') || s.includes('cuaca')) {
+    return {
+      reply: `Di sini ${vessel.name}. Ombak saat ini ${state.seaStateLabel.toLowerCase()}, arus ${tel.currentSpeedKt.toFixed(1)} knot. Jaga kecepatan aman dan pantau alur radar SOLAS. Ganti.`,
+      decision: 'info',
+    };
   }
-  if (vessel.id === 'km-baruna') {
-    if (s.includes('selesai') || s.includes('terima kasih')) {
-      return 'Dimengerti Container Voyage. KM Baruna kembali siaga di kanal satu dua. Ganti.';
-    }
-    return 'Container Voyage, di sini KM Baruna nomor empat dua satu dua. Mesin tunda dan tim penyelamat dalam kondisi siap siaga penuh jika dibutuhkan. Ganti.';
-  }
-
-  // Balasan dinamis untuk seluruh 5 kapal kontainer AI (Nusantara, Samudera, Garuda, Sriwijaya, Kartika)
-  const hdgText = fleetShip ? formatHeadingDigitsId(fleetShip.headingDeg) : 'nol sembilan nol';
-  const spdText = fleetShip ? fleetShip.speedKnots.toFixed(1) : '10.0';
-  const distKm = fleetShip ? (fleetShip.distanceMeters / 1000).toFixed(2) : '1.00';
-
-  if (s.includes('arus') || s.includes('ombak')) {
-    return `Di sini ${vessel.name}. Alun ombak cukup terasa dari samping, arus sekitar ${tel.currentSpeedKt.toFixed(1)} knot. Pastikan kemudi dan thruster samping siap saat bermanuver. Ganti.`;
-  }
-  if (s.includes('papasan') || s.includes('jarak')) {
-    return `${vessel.name} menerima jelas. Jarak kami saat ini ${distKm} kilometer, haluan ${hdgText} derajat. Kami akan menjaga ruang aman dan mengaktifkan thruster jika perlu. Ganti.`;
+  if (s.includes('papasan') || s.includes('solas') || s.includes('jarak')) {
+    return {
+      reply: `${vessel.name} menerima jelas! Kami menjaga alur sesuai aturan SOLAS dan siap menghindar dengan thruster jika jalur bersinggungan. Ganti.`,
+      decision: 'accepted',
+    };
   }
   if (s.includes('selesai') || s.includes('terima kasih')) {
-    return `Terima kasih kembali Container Voyage. Semoga pelayaran Anda lancar sampai tujuan. ${vessel.name}, selesai.`;
+    return { reply: `Terima kasih kembali Container Voyage. Semoga pelayaran Anda lancar. ${vessel.name}, selesai.`, decision: 'info' };
   }
-  return `Container Voyage, di sini ${vessel.name} nomor ${vessel.htNumber.split('').join(' ')}. Posisi kami berjarak ${distKm} kilometer, haluan ${hdgText} derajat dengan kecepatan ${spdText} knot. Ganti.`;
+  return {
+    reply: `Container Voyage, di sini ${vessel.name} IMO ${vessel.imoNumber}. Jarak kami ${distKm} kilometer, haluan ${hdgText} derajat, kecepatan ${spdText} knot. Ganti.`,
+    decision: 'info',
+  };
 }
 
 export function RadioHtModal({ open, onClose }: RadioHtModalProps) {
@@ -252,336 +245,279 @@ export function RadioHtModal({ open, onClose }: RadioHtModalProps) {
   const setAiCloseEscort = useGameStore((s) => s.setAiCloseEscort);
   const incomingCall = useGameStore((s) => s.incomingCall);
   const setIncomingCall = useGameStore((s) => s.setIncomingCall);
+  const maydayAlert = useGameStore((s) => s.maydayAlert);
+  const radioChatter = useGameStore((s) => s.radioChatter);
   const activeVesselId = useGameStore((s) => s.activeRadioVesselId);
   const setActiveVesselId = useGameStore((s) => s.setActiveRadioVesselId);
   const radioSessions = useGameStore((s) => s.radioSessions);
   const updateRadioSession = useGameStore((s) => s.updateRadioSession);
   const appendRadioMessage = useGameStore((s) => s.appendRadioMessage);
   const clearRadioSession = useGameStore((s) => s.clearRadioSession);
-  const preferredVoiceName = useGameStore((s) => s.radioVoiceName);
-  const setPreferredVoiceName = useGameStore((s) => s.setRadioVoiceName);
 
   const [voiceEnabled, setVoiceEnabled] = useState(true);
-  const [voicePickerOpen, setVoicePickerOpen] = useState(false);
   const [saranOpen, setSaranOpen] = useState(false);
-  const [availableVoices, setAvailableVoices] = useState<SpeechSynthesisVoice[]>([]);
-  const [hasNativeIdVoice, setHasNativeIdVoice] = useState(true);
-  const [htQuery, setHtQuery] = useState('');
   const [input, setInput] = useState('');
-  const [typingText, setTypingText] = useState<string | null>(null);
-  const [typingWho, setTypingWho] = useState<'player' | 'ai'>('ai');
+  const [searchQuery, setSearchQuery] = useState('');
   const [turnState, setTurnState] = useState<TurnState>('idle');
+  const [dialError, setDialError] = useState('');
+  const [scale, setScale] = useState(1);
 
-  const [pos, setPos] = useState({ x: 0, y: 0 });
-  const [scale, setScale] = useState(() =>
-    typeof window !== 'undefined' && window.innerWidth <= 900 ? 0.88 : 1
-  );
-  const dragRef = useRef<{ sx: number; sy: number; ox: number; oy: number } | null>(null);
-  const msgIdRef = useRef(1);
-  const bodyRef = useRef<HTMLDivElement>(null);
-  const saranWrapRef = useRef<HTMLDivElement>(null);
-  const cancelSignalRef = useRef<{ cancelled: boolean }>({ cancelled: false });
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const saranRef = useRef<HTMLDivElement>(null);
+  const signalRef = useRef<{ cancelled: boolean }>({ cancelled: false });
+  const msgSeqRef = useRef(1);
+  const handledIncomingRef = useRef<number | null>(null);
+  const handledMaydayRef = useRef<number | null>(null);
 
-  const activeVessel = useMemo(() => findVesselById(activeVesselId), [activeVesselId]);
-  const activeSession = activeVesselId ? radioSessions[activeVesselId] : undefined;
+  const activeVessel = useMemo(() => findVesselById(activeVesselId) ?? null, [activeVesselId]);
+  const activeSession = activeVessel ? radioSessions[activeVessel.id] : undefined;
   const messages = activeSession?.messages ?? [];
-  const channel = activeSession?.channel ?? (activeVessel?.workingChannel || 'CH 16');
+  const connected = Boolean(activeSession?.connected);
+  const channel = activeSession?.channel ?? 'CH 16';
   const busy = turnState !== 'idle';
 
-  const filteredVessels = useMemo(() => filterVesselsByQuery(htQuery), [htQuery]);
+  const filteredVessels = useMemo(() => filterVesselsByQuery(searchQuery), [searchQuery]);
 
-  // Tutup dropdown Saran bila klik di luar
+  useEffect(() => {
+    if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+  }, [messages, open, activeVesselId]);
+
   useEffect(() => {
     if (!saranOpen) return;
-    const onDocDown = (e: PointerEvent) => {
-      if (saranWrapRef.current && !saranWrapRef.current.contains(e.target as Node)) {
-        setSaranOpen(false);
-      }
+    const onPointerDown = (ev: MouseEvent) => {
+      if (saranRef.current && !saranRef.current.contains(ev.target as Node)) setSaranOpen(false);
     };
-    window.addEventListener('pointerdown', onDocDown);
-    return () => window.removeEventListener('pointerdown', onDocDown);
+    document.addEventListener('mousedown', onPointerDown);
+    return () => document.removeEventListener('mousedown', onPointerDown);
   }, [saranOpen]);
 
   useEffect(() => {
     if (!open) setSaranOpen(false);
   }, [open]);
 
-  useEffect(() => {
-    const refreshVoices = () => {
-      setAvailableVoices(getRankedBrowserVoices());
-      setHasNativeIdVoice(hasBrowserIndonesianVoice());
-    };
-    refreshVoices();
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.addEventListener?.('voiceschanged', refreshVoices);
-      return () => window.speechSynthesis.removeEventListener?.('voiceschanged', refreshVoices);
-    }
-    return undefined;
-  }, [open]);
+  const stopAll = () => {
+    signalRef.current.cancelled = true;
+    signalRef.current = { cancelled: false };
+    stopRadioSpeech();
+    setTurnState('idle');
+  };
 
-  useEffect(() => {
-    if (bodyRef.current) {
-      bodyRef.current.scrollTop = bodyRef.current.scrollHeight;
-    }
-  }, [messages, typingText, open, activeVesselId]);
+  useEffect(() => () => stopAll(), []);
 
-  const speakTurn = async (
+  const speakAndTypeLine = async (
     vessel: RadioVesselEntry,
     sender: 'player' | 'ai',
-    text: string,
-    decision?: RadioMessage['decision']
+    fullText: string,
+    decision?: RadioMessage['decision'],
+    roleOverride?: 'port' | 'mayday'
   ) => {
-    const signal = cancelSignalRef.current;
-    if (signal.cancelled) return;
+    const sig = signalRef.current;
+    if (sig.cancelled) return;
+    const msgId = Date.now() + msgSeqRef.current++;
+    const label =
+      sender === 'player'
+        ? `${PLAYER_RADIO_IDENTITY.name} (IMO ${PLAYER_RADIO_IDENTITY.imoNumber})`
+        : `${vessel.name} (${vessel.isPort ? vessel.imoNumber : `IMO ${vessel.imoNumber}`})`;
 
-    setTurnState(sender === 'player' ? 'player_speaking' : 'ai_speaking');
-    setTypingWho(sender);
-    setTypingText('');
-
-    await speakRadioLineSynced({
-      displayText: text,
-      role: sender,
-      enabled: voiceEnabled,
-      volume: 0.94,
-      pitch: sender === 'ai' ? vessel.voiceProfile.pitch : 0.98,
-      rate: sender === 'ai' ? vessel.voiceProfile.rate : 0.95,
-      preferredVoiceName,
-      signal,
-      onTextProgress: (visible) => {
-        if (!signal.cancelled) setTypingText(visible);
-      },
-    });
-
-    if (signal.cancelled) {
-      setTypingText(null);
-      return;
-    }
-
-    setTypingText(null);
     appendRadioMessage(vessel.id, {
-      id: msgIdRef.current++,
+      id: msgId,
       sender,
-      senderLabel:
-        sender === 'player'
-          ? `${PLAYER_RADIO_IDENTITY.name} (#${PLAYER_RADIO_IDENTITY.htNumber})`
-          : `${vessel.name} (#${vessel.htNumber})`,
-      text,
+      senderLabel: label,
+      text: '',
       time: nowTime(),
       decision,
     });
+
+    await speakRadioLineSynced({
+      displayText: fullText,
+      role: roleOverride ?? (vessel.isPort && sender === 'ai' ? 'port' : sender),
+      enabled: voiceEnabled,
+      volume: 0.96,
+      voiceStyle: sender === 'ai' ? vessel.voiceStyle : PLAYER_RADIO_IDENTITY.voiceStyle,
+      rate: sender === 'ai' ? vessel.voiceProfile.rate : 0.95,
+      signal: sig,
+      onTextProgress: (visible) => {
+        if (sig.cancelled) return;
+        useGameStore.setState((state) => {
+          const sess = state.radioSessions[vessel.id];
+          if (!sess) return state;
+          return {
+            radioSessions: {
+              ...state.radioSessions,
+              [vessel.id]: {
+                ...sess,
+                messages: sess.messages.map((m) => (m.id === msgId ? { ...m, text: visible } : m)),
+              },
+            },
+          };
+        });
+      },
+    });
   };
 
+  // Otomatis bunyikan alarm DSC & suara neural manusia saat ada panggilan Mayday kapal tenggelam!
+  useEffect(() => {
+    if (!maydayAlert?.active || handledMaydayRef.current === maydayAlert.id) return;
+    handledMaydayRef.current = maydayAlert.id;
+    playRadioClick('mayday');
+    if (voiceEnabled) {
+      void speakRadioLineSynced({
+        displayText: maydayAlert.speechText,
+        role: 'mayday',
+        enabled: true,
+        volume: 1.0,
+        voiceStyle: { voice: 'id-ID-ArdiNeural', pitch: '+2Hz', rate: '+4%' },
+      });
+    }
+  }, [maydayAlert, voiceEnabled]);
+
+  // Saat HT dibuka dengan panggilan masuk
   useEffect(() => {
     if (!open || !incomingCall || busy) return;
-    const call = incomingCall;
-    const targetVessel = findVesselById(call.vesselId) ?? RADIO_VESSELS[0];
-    setIncomingCall(null);
-    setActiveVesselId(targetVessel.id);
-    updateRadioSession(targetVessel.id, {
-      channel: call.reason === 'sudden_stop' || call.urgent ? targetVessel.workingChannel : 'CH 16',
-      connected: true,
-    });
-    cancelSignalRef.current = { cancelled: false };
-
-    const decision: RadioMessage['decision'] =
-      call.reason === 'collision_apology' || call.reason === 'collision_angry' ? 'warning' : 'info';
-
+    if (handledIncomingRef.current === incomingCall.id) return;
+    handledIncomingRef.current = incomingCall.id;
+    const target = findVesselById(incomingCall.vesselId) ?? RADIO_VESSELS[0];
+    setActiveVesselId(target.id);
+    updateRadioSession(target.id, { channel: target.workingChannel, connected: true });
+    setTurnState('ai_speaking');
     void (async () => {
-      await speakTurn(targetVessel, 'ai', call.text, decision);
-      if (!cancelSignalRef.current.cancelled) setTurnState('idle');
+      await speakAndTypeLine(
+        target,
+        'ai',
+        incomingCall.text,
+        'warning',
+        incomingCall.reason === 'mayday' ? 'mayday' : undefined
+      );
+      setTurnState('idle');
     })();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, incomingCall, busy]);
 
-  if (!open) return null;
-
   const openVesselChannel = async (vessel: RadioVesselEntry) => {
-    if (busy) return;
+    stopAll();
+    setDialError('');
     setSaranOpen(false);
     setActiveVesselId(vessel.id);
     const existing = useGameStore.getState().radioSessions[vessel.id];
-    if (existing?.connected && existing.messages.length > 0) {
-      return;
-    }
+    if (existing?.connected && existing.messages.length > 0) return;
 
-    cancelSignalRef.current = { cancelled: false };
     updateRadioSession(vessel.id, { channel: 'CH 16', connected: true });
-
-    const playerName = PLAYER_RADIO_IDENTITY.name;
-    await speakTurn(
+    setTurnState('player_speaking');
+    const idWord = vessel.isPort ? `Dermaga nomor ${vessel.berthNumber}` : `IMO ${vessel.imoNumber}`;
+    await speakAndTypeLine(
       vessel,
       'player',
-      `${vessel.name} nomor ${vessel.htNumber.split('').join(' ')}, di sini ${playerName} di kanal satu enam. Ganti.`
+      `${vessel.name} ${idWord}, di sini ${PLAYER_RADIO_IDENTITY.name} di kanal satu enam. Ganti.`
     );
-    if (cancelSignalRef.current.cancelled) return;
+    if (signalRef.current.cancelled) return;
+
     setTurnState('waiting_reply');
-    await sleep(500);
+    await new Promise((r) => setTimeout(r, 340));
+    if (signalRef.current.cancelled) return;
 
     const chNum = vessel.workingChannel.replace('CH ', '');
-    await speakTurn(
+    setTurnState('ai_speaking');
+    await speakAndTypeLine(
       vessel,
       'ai',
-      `${playerName}, di sini ${vessel.name}. Silakan pindah ke kanal ${chNum} frekuensi ${vessel.frequencyMhz} megahertz. Ganti.`
+      `${PLAYER_RADIO_IDENTITY.name}, di sini ${vessel.name}. Silakan pindah ke kanal ${chNum} frekuensi ${vessel.frequencyMhz} megahertz. Ganti.`
     );
-    if (cancelSignalRef.current.cancelled) return;
+    if (signalRef.current.cancelled) return;
 
     updateRadioSession(vessel.id, { channel: vessel.workingChannel, connected: true });
     appendRadioMessage(vessel.id, {
-      id: msgIdRef.current++,
+      id: Date.now() + msgSeqRef.current++,
       sender: 'system',
-      text: `Terhubung ke ${vessel.name} · HT #${vessel.htNumber} · ${vessel.workingChannel} (${vessel.frequencyMhz} MHz)`,
+      text: `Terhubung ke ${vessel.name} · ${vessel.isPort ? `Dermaga #${vessel.berthNumber}` : `IMO ${vessel.imoNumber}`} · ${vessel.workingChannel}`,
       time: nowTime(),
     });
-
-    await sleep(360);
-    if (vessel.id === 'ai-uss') {
-      const hdgDigits = formatHeadingDigitsId(useGameStore.getState().aiShip.headingDeg);
-      const spdKn = Math.max(4, Math.round(useGameStore.getState().aiShip.speedKnots));
-      await speakTurn(
-        vessel,
-        'ai',
-        `Kami sudah di kanal ${chNum}. Haluan ${hdgDigits} derajat, kecepatan ${spdKn} knot. Silakan sampaikan instruksi Anda. Ganti.`,
-        'info'
-      );
-    } else if (vessel.id === 'vts-pelabuhan') {
-      await speakTurn(
-        vessel,
-        'ai',
-        `VTS Pelabuhan mendengar di kanal ${chNum}. Ada yang bisa kami bantu terkait cuaca atau jalur? Ganti.`,
-        'info'
-      );
-    } else {
-      await speakTurn(
-        vessel,
-        'ai',
-        `${vessel.name} siap berkomunikasi di kanal ${chNum}. Ganti.`,
-        'info'
-      );
-    }
-
-    if (!cancelSignalRef.current.cancelled) setTurnState('idle');
+    setTurnState('idle');
   };
 
   const handleDialSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const match = findVesselByHtNumber(htQuery);
+    const match = findVesselByHtNumber(searchQuery);
     if (match) {
-      setHtQuery('');
+      setSearchQuery('');
       void openVesselChannel(match);
+    } else if (searchQuery.trim()) {
+      setDialError(`Nomor "${searchQuery.trim()}" tidak ditemukan.`);
     }
   };
 
-  const sendRadioMessage = async (rawText: string) => {
-    const clean = rawText.trim();
-    if (!clean || !activeVessel || !canStartSpeaking(turnState, 'player')) return;
+  const handleBackToDirectory = () => {
+    stopAll();
     setSaranOpen(false);
-    cancelSignalRef.current = { cancelled: false };
-    setInput('');
-
-    await speakTurn(activeVessel, 'player', clean);
-    if (cancelSignalRef.current.cancelled) return;
-
-    setTurnState('waiting_reply');
-    await sleep(520);
-    if (cancelSignalRef.current.cancelled) return;
-
-    if (activeVessel.id === 'ai-uss') {
-      const intent = classifyAiUssIntent(clean);
-      const reply = buildAiUssResponse(intent, clean);
-      // Segera terapkan perintah bantuan & bersihkan peringatan tabrakan agar AI tidak minta maaf saat merapat!
-      if (reply.nextOrder) setAiOrder(reply.nextOrder);
-      if (typeof reply.enableCloseEscort === 'boolean') setAiCloseEscort(reply.enableCloseEscort);
-      if (reply.clearCollisionAlert) {
-        const curCall = useGameStore.getState().incomingCall;
-        if (curCall && (curCall.reason === 'collision_apology' || curCall.reason === 'collision_angry')) {
-          setIncomingCall(null);
-        }
-      }
-      await speakTurn(activeVessel, 'ai', reply.text, reply.decision);
-    } else {
-      const replyText = buildOtherVesselReply(activeVessel, clean);
-      await speakTurn(activeVessel, 'ai', replyText, 'info');
-    }
-
-    if (!cancelSignalRef.current.cancelled) setTurnState('idle');
-  };
-
-  const handleLeaveToDirectory = () => {
-    cancelSignalRef.current.cancelled = true;
-    stopRadioSpeech();
-    setSaranOpen(false);
-    setTypingText(null);
-    setTurnState('idle');
     setActiveVesselId(null);
   };
 
-  const handleEndAndClearChannel = () => {
+  const handleDisconnect = () => {
     if (!activeVessel) return;
-    cancelSignalRef.current.cancelled = true;
-    stopRadioSpeech();
-    setSaranOpen(false);
-    setTypingText(null);
-    setTurnState('idle');
+    stopAll();
     clearRadioSession(activeVessel.id);
     setActiveVesselId(null);
   };
 
-  const onHeadPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if ((e.target as HTMLElement).closest('button, input, select')) return;
-    (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
-    dragRef.current = { sx: e.clientX, sy: e.clientY, ox: pos.x, oy: pos.y };
-  };
-  const onHeadPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!dragRef.current) return;
-    setPos({
-      x: Math.round(dragRef.current.ox + (e.clientX - dragRef.current.sx)),
-      y: Math.round(dragRef.current.oy + (e.clientY - dragRef.current.sy)),
-    });
-  };
-  const onHeadPointerUp = () => {
-    dragRef.current = null;
+  const handleSend = async (rawText: string) => {
+    const text = rawText.trim();
+    if (!text || !activeVessel || !canStartSpeaking(turnState, 'player')) return;
+    setSaranOpen(false);
+    setInput('');
+    setTurnState('player_speaking');
+    await speakAndTypeLine(activeVessel, 'player', text);
+    if (signalRef.current.cancelled) return;
+
+    setTurnState('waiting_reply');
+    await new Promise((r) => setTimeout(r, 380));
+    if (signalRef.current.cancelled) return;
+
+    setTurnState('ai_speaking');
+    if (activeVessel.id === 'ai-uss') {
+      const res = buildAiUssReply(text);
+      if (res.nextOrder) setAiOrder(res.nextOrder);
+      if (typeof res.enableCloseEscort === 'boolean') setAiCloseEscort(res.enableCloseEscort);
+      if (incomingCall?.vesselId === 'ai-uss') setIncomingCall(null);
+      await speakAndTypeLine(activeVessel, 'ai', res.reply, res.decision);
+    } else {
+      const res = buildPortOrShipReply(activeVessel, text);
+      await speakAndTypeLine(activeVessel, 'ai', res.reply, res.decision);
+    }
+    setTurnState('idle');
   };
 
-  const quickCommands =
-    activeVessel?.id === 'ai-uss'
+  if (!open) return null;
+
+  const quickCommands = activeVessel
+    ? activeVessel.id === 'ai-uss'
       ? AI_USS_QUICK_COMMANDS
-      : activeVessel
-        ? OTHER_VESSEL_QUICK_COMMANDS[activeVessel.id] ?? DEFAULT_CONTAINER_QUICK_COMMANDS(activeVessel.name)
-        : [];
+      : activeVessel.isPort
+        ? PORT_QUICK_COMMANDS(activeVessel)
+        : DEFAULT_SHIP_QUICK_COMMANDS(activeVessel)
+    : [];
 
   return (
     <div
       className="radio-drawer"
-      style={{
-        transform: `translate3d(${pos.x}px, ${pos.y}px, 0) scale(${scale})`,
-        transformOrigin: 'top left',
-      }}
+      style={{ transform: `scale(${scale})`, transformOrigin: 'top left' }}
       role="dialog"
-      aria-label="Komunikasi Radio HT VHF"
-      data-turn-state={turnState}
+      aria-label="Radio HT Maritim"
     >
-      <div
-        className="radio-head is-draggable"
-        onPointerDown={onHeadPointerDown}
-        onPointerMove={onHeadPointerMove}
-        onPointerUp={onHeadPointerUp}
-        onPointerCancel={onHeadPointerUp}
-        title="Seret untuk memindahkan panel HT"
-      >
+      <div className="radio-header">
+        <span className={`radio-led ${maydayAlert?.active ? 'is-busy' : busy ? 'is-busy' : connected ? 'is-online' : ''}`} />
         <div className="radio-title-wrap">
-          <span className={`radio-led ${busy ? 'is-tx' : ''}`} aria-hidden="true" />
-          <div>
-            <strong>
-              Radio HT · {activeVessel ? `${channel} · #${activeVessel.htNumber}` : `CH 16 · #${PLAYER_RADIO_IDENTITY.htNumber}`}
-            </strong>
-            <span className="radio-order-tag">
-              {activeVessel
-                ? `${activeVessel.name}${activeVessel.id === 'ai-uss' ? ` · ${ORDER_LABELS[aiOrder]}` : ` · ${activeVessel.roleLabel}`}`
-                : 'Pilih Saluran Kapal (8 Aktif)'}
-            </span>
-          </div>
+          <strong>
+            {activeVessel
+              ? `${activeVessel.name} · ${activeVessel.workingChannel}`
+              : 'Radio HT Maritim · CH 16'}
+          </strong>
+          <span>
+            {activeVessel
+              ? activeVessel.isPort
+                ? `Dermaga #${activeVessel.berthNumber} · ${activeVessel.frequencyMhz} MHz`
+                : `IMO ${activeVessel.imoNumber} · ${activeVessel.id === 'ai-uss' ? ORDER_LABELS[aiOrder] : activeVessel.roleLabel}`
+              : `Suara Neural ID · IMO ${PLAYER_RADIO_IDENTITY.imoNumber}`}
+          </span>
         </div>
-        <div className="radio-head-tools">
+        <div className="radio-header-btns">
           <button
             type="button"
             className={`radio-voice-btn ${voiceEnabled ? 'is-on' : ''}`}
@@ -591,146 +527,117 @@ export function RadioHtModal({ open, onClose }: RadioHtModalProps) {
               if (!next) stopRadioSpeech();
             }}
             aria-label={voiceEnabled ? 'Matikan suara radio' : 'Nyalakan suara radio'}
-            title={voiceEnabled ? 'Matikan suara (teks saja)' : 'Nyalakan suara radio'}
+            title={voiceEnabled ? 'Suara Neural ID Aktif' : 'Mode teks saja'}
           >
             {voiceEnabled ? '🔊' : '🔇'}
           </button>
           <button
             type="button"
-            className={`radio-scale-btn ${voicePickerOpen ? 'is-on' : ''}`}
-            onClick={() => setVoicePickerOpen((v) => !v)}
-            aria-label="Pilih suara laki-laki Bahasa Indonesia"
-            title="Pilih suara Bahasa Indonesia"
-          >
-            ID
-          </button>
-          <button
-            type="button"
             className="radio-scale-btn"
-            onClick={() => setScale((s) => Math.max(0.65, Number((s - 0.08).toFixed(2))))}
-            aria-label="Perkecil panel HT"
+            onClick={() => setScale((s) => Math.max(0.75, Number((s - 0.1).toFixed(2))))}
+            aria-label="Perkecil jendela radio"
           >
             −
           </button>
           <button
             type="button"
             className="radio-scale-btn"
-            onClick={() => setScale((s) => Math.min(1.25, Number((s + 0.08).toFixed(2))))}
-            aria-label="Perbesar panel HT"
+            onClick={() => setScale((s) => Math.min(1.2, Number((s + 0.1).toFixed(2))))}
+            aria-label="Perbesar jendela radio"
           >
             +
           </button>
-          <button
-            type="button"
-            className="calc-close"
-            onClick={() => {
-              cancelSignalRef.current.cancelled = true;
-              stopRadioSpeech();
-              onClose();
-            }}
-            aria-label="Tutup jendela radio HT"
-            title="Tutup panel HT (riwayat saluran tetap tersimpan)"
-          >
+          <button type="button" className="radio-scale-btn" onClick={onClose} aria-label="Tutup radio">
             ×
           </button>
         </div>
       </div>
 
-      {voicePickerOpen && (
-        <div className="radio-voice-bar">
-          <label htmlFor="ht-voice-select">Suara:</label>
-          <select
-            id="ht-voice-select"
-            value={preferredVoiceName ?? ''}
-            onChange={(e) => setPreferredVoiceName(e.target.value || null)}
-          >
-            <option value="">Otomatis (Laki-laki Indonesia)</option>
-            {availableVoices.map((v) => (
-              <option key={v.name} value={v.name}>
-                {v.name} ({v.lang})
-              </option>
-            ))}
-          </select>
-          <span className="radio-voice-hint">
-            Karakter suara: Laki-laki (penyesuaian otomatis).
-            {!hasNativeIdVoice && ' Gunakan Chrome/Edge Bahasa Indonesia untuk pelafalan paling alami.'}
+      {/* Peringatan Darurat SOLAS MAYDAY */}
+      {maydayAlert?.active && (
+        <div className="radio-mayday-banner" role="alert">
+          <strong>SOS MAYDAY · {maydayAlert.vesselName} (IMO {maydayAlert.imoNumber})</strong>
+          <span>
+            {maydayAlert.latLabel}, {maydayAlert.lonLabel} · {maydayAlert.nearestPortKm} km dari {maydayAlert.nearestPortName}
           </span>
         </div>
       )}
 
       {!activeVessel ? (
         <div className="radio-directory">
-          <div className="radio-dir-title">
-            Nomor HT Anda: <strong>#{PLAYER_RADIO_IDENTITY.htNumber}</strong> ({PLAYER_RADIO_IDENTITY.callSign})
-          </div>
           <form className="radio-dial-row" onSubmit={handleDialSubmit}>
             <input
               type="text"
-              value={htQuery}
-              onChange={(e) => setHtQuery(e.target.value)}
-              placeholder="Cari nama / nomor HT (mis: 3108)…"
-              aria-label="Cari atau panggil nomor HT kapal"
+              value={searchQuery}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setDialError('');
+              }}
+              placeholder="Cari nama, IMO 7 digit, atau dermaga #01–#05..."
+              aria-label="Cari kapal atau dermaga"
             />
-            <button type="submit" disabled={!findVesselByHtNumber(htQuery)}>
-              Panggil
-            </button>
+            <button type="submit">Panggil</button>
           </form>
-          {filteredVessels.map((v) => {
-            const sess = radioSessions[v.id];
-            const hasHistory = Boolean(sess?.messages.length);
-            return (
-              <button
-                key={v.id}
-                type="button"
-                className="radio-vessel-card is-online"
-                onClick={() => void openVesselChannel(v)}
-              >
-                <div>
-                  <strong>
-                    {v.name} <em className="radio-ht-num">#{v.htNumber}</em>
-                  </strong>
-                  <span>
-                    {v.workingChannel} ({v.frequencyMhz} MHz) · {v.roleLabel}
-                  </span>
-                </div>
-                <span className={`radio-call-pill ${hasHistory ? 'is-resume' : ''}`}>
-                  {hasHistory ? 'Lanjut' : 'Panggil'}
-                </span>
-              </button>
-            );
-          })}
+          {dialError && <div className="radio-dial-error">{dialError}</div>}
+
+          <div className="radio-vessel-list">
+            {filteredVessels.map((v) => {
+              const hasLog = Boolean(radioSessions[v.id]?.connected);
+              return (
+                <button
+                  key={v.id}
+                  type="button"
+                  className="radio-vessel-card is-online"
+                  onClick={() => void openVesselChannel(v)}
+                >
+                  <div>
+                    <strong>
+                      {v.isPort ? `⚓ ${v.name}` : `🚢 ${v.name}`}
+                    </strong>
+                    <span>
+                      {v.isPort ? `Dermaga #${v.berthNumber}` : `IMO ${v.imoNumber}`} · {v.workingChannel} · {v.frequencyMhz} MHz
+                    </span>
+                  </div>
+                  <span className="radio-call-pill">{hasLog ? 'Lanjut' : 'Hubungi'}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Feed Lalu Lintas Radio Antar Kapal AI & Pelabuhan */}
+          {radioChatter.length > 0 && (
+            <div className="radio-chatter-feed">
+              <div className="radio-chatter-head">Lalu Lintas Antar Kapal & Dermaga (CH 16)</div>
+              <div className="radio-chatter-items">
+                {radioChatter.slice(-4).reverse().map((c) => (
+                  <div key={c.id} className={`radio-chatter-item ${c.kind === 'mayday' ? 'is-mayday' : ''}`}>
+                    <strong>{c.fromName} → {c.toName} ({c.channel})</strong>
+                    <span>{c.text}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       ) : (
         <>
           <div className="radio-toolbar">
             <div className="radio-toolbar-left">
-              <button
-                type="button"
-                className="radio-chip is-back"
-                onClick={handleLeaveToDirectory}
-                title="Kembali ke daftar saluran HT"
-              >
-                ← Saluran
+              <button type="button" className="radio-back-btn" onClick={handleBackToDirectory}>
+                ← Daftar
               </button>
-              <button
-                type="button"
-                className="radio-chip is-close-ch"
-                onClick={handleEndAndClearChannel}
-                title="Tutup & bersihkan obrolan saluran ini"
-              >
-                Tutup #{activeVessel.htNumber}
+              <button type="button" className="radio-close-ch-btn" onClick={handleDisconnect}>
+                Tutup {channel}
               </button>
             </div>
-            <div className="radio-saran-wrap" ref={saranWrapRef}>
+
+            <div className="radio-saran-wrap" ref={saranRef}>
               <button
                 type="button"
                 className={`radio-saran-trigger ${saranOpen ? 'is-open' : ''}`}
-                data-ht-suggestions="true"
+                onClick={() => setSaranOpen((prev) => !prev)}
                 disabled={busy}
                 aria-expanded={saranOpen}
-                aria-haspopup="listbox"
-                onClick={() => setSaranOpen((prev) => !prev)}
-                title="Buka daftar saran percakapan"
               >
                 Saran <span>{saranOpen ? '▴' : '▾'}</span>
               </button>
@@ -740,11 +647,9 @@ export function RadioHtModal({ open, onClose }: RadioHtModalProps) {
                     <button
                       key={cmd.label}
                       type="button"
-                      role="option"
-                      aria-selected={false}
                       className="radio-saran-item"
+                      onClick={() => void handleSend(cmd.text)}
                       disabled={busy}
-                      onClick={() => void sendRadioMessage(cmd.text)}
                     >
                       {cmd.label}
                     </button>
@@ -754,55 +659,44 @@ export function RadioHtModal({ open, onClose }: RadioHtModalProps) {
             </div>
           </div>
 
-          <div className="radio-body" ref={bodyRef}>
+          <div className="radio-messages" ref={scrollRef}>
             {messages.map((m) => (
-              <div key={m.id} className={`radio-msg is-${m.sender} ${m.decision === 'warning' ? 'is-warn' : ''}`}>
-                <div className="radio-msg-meta">
-                  <span>
-                    {m.senderLabel ?? (m.sender === 'player' ? PLAYER_RADIO_IDENTITY.name : m.sender === 'ai' ? activeVessel.name : 'KANAL')}
-                  </span>
-                  <span>{m.time}</span>
-                </div>
-                <p>{m.text}</p>
+              <div
+                key={m.id}
+                className={`radio-msg is-${m.sender} ${m.decision === 'warning' ? 'is-warning' : ''}`}
+              >
+                {m.sender !== 'system' && (
+                  <div className="radio-msg-meta">
+                    <span>{m.senderLabel}</span>
+                    <span>{m.time}</span>
+                  </div>
+                )}
+                <p>{m.text || '...'}</p>
                 {m.decision === 'accepted' && <span className="radio-badge is-ok">✓ Diterima</span>}
-                {m.decision === 'rejected' && <span className="radio-badge is-no">✕ Ditolak</span>}
-                {m.decision === 'warning' && <span className="radio-badge is-warn">⚠ Peringatan Tabrakan</span>}
+                {m.decision === 'warning' && <span className="radio-badge is-warn">⚠ Darurat SOLAS</span>}
               </div>
             ))}
-            {typingText !== null && (
-              <div className={`radio-msg is-${typingWho} is-typing`}>
-                <div className="radio-msg-meta">
-                  <span>
-                    {typingWho === 'player'
-                      ? `${PLAYER_RADIO_IDENTITY.name} (#${PLAYER_RADIO_IDENTITY.htNumber})`
-                      : `${activeVessel.name} (#${activeVessel.htNumber})`}
-                  </span>
-                  <span>sedang berbicara…</span>
-                </div>
-                <p>
-                  {typingText.length === 0 ? '…' : typingText}
-                  <span className="calc-caret">▌</span>
-                </p>
-              </div>
-            )}
-            {turnState === 'waiting_reply' && typingText === null && (
-              <div className="radio-msg is-system">Menunggu jawaban dari {activeVessel.name}…</div>
-            )}
           </div>
 
           <form
             className="radio-input-row"
             onSubmit={(e) => {
               e.preventDefault();
-              void sendRadioMessage(input);
+              void handleSend(input);
             }}
           >
             <input
               type="text"
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder={busy ? 'Tunggu lawan bicara selesai…' : `Kirim pesan ke ${activeVessel.name}…`}
               disabled={busy}
+              placeholder={
+                turnState === 'player_speaking'
+                  ? 'Anda sedang berbicara...'
+                  : turnState === 'ai_speaking'
+                    ? `${activeVessel.name} sedang menjawab...`
+                    : `Kirim pesan ke ${activeVessel.name}...`
+              }
             />
             <button type="submit" disabled={busy || !input.trim()}>
               Kirim

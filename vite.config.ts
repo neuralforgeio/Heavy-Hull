@@ -2,12 +2,22 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [
+    react(),
+    {
+      name: 'local-neural-tts-api',
+      configureServer(server) {
+        server.middlewares.use('/api/tts', async (req, res) => {
+          const mod = await import('./api/tts');
+          await mod.default(req, res);
+        });
+      },
+    },
+  ],
   server: {
     port: 5173,
     open: true,
     host: true,
-    // Izinkan akses dari Cloudflare Tunnel (*.trycloudflare.com) & perangkat lokal lain
     allowedHosts: true,
   },
   build: {

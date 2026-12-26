@@ -3,14 +3,17 @@ import { useGLTF } from '@react-three/drei';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { GAME_CONFIG } from '../config/gameConfig';
-import { sampleOceanHeight, sampleSeaDepth } from '../config/oceanConfig';
+import { sampleOceanHeight, sampleSeaDepth, sampleSeaState } from '../config/oceanConfig';
+import { INDONESIAN_PORTS } from '../config/portsConfig';
 import { SHIP_CONFIG } from '../config/shipConfig';
 import { useGameStore } from '../store/useGameStore';
-import type { TrafficShipTelemetry } from '../types/game';
+import type { RadioChatterEntry, TrafficShipTelemetry } from '../types/game';
+import { worldToMaritimeCoords } from '../utils/geoCoords';
+import { resolveAllWorldCollisions } from './collisionSolver';
 import { shipPhysicsBridge } from './shipPhysicsBridge';
 import { computeEnvironmentAtTime, createBaseShipParams, stepShipPhysics } from './shipPhysicsCore';
 import type { ShipMotionState } from './shipPhysicsCore';
-import { TRAFFIC_CONTAINER_FLEET } from './trafficFleet';
+import { TRAFFIC_CONTAINER_FLEET, VESSEL_MODEL_PATHS } from './trafficFleet';
 import type { TrafficShipConfig } from './trafficFleet';
 
 interface AiTrafficFleetProps {
@@ -29,11 +32,12 @@ interface FleetRuntime {
   roll: number;
   rollVel: number;
   avoiding: boolean;
+  rescuing: boolean;
   wakeAccum: number;
   wakeCursor: number;
 }
 
-const PATCHES_PER_SHIP = 22;
+const PATCHES_PER_SHIP = 20;
 const TOTAL_WAKE_PATCHES = TRAFFIC_CONTAINER_FLEET.length * PATCHES_PER_SHIP;
 
 const WAKE_VS = /* glsl */ `
@@ -87,29 +91,32 @@ function normalizeAngleDiff(target: number, current: number): number {
 
 function pickNewWaypoint(cfg: TrafficShipConfig, centerX: number, centerZ: number, idx: number): { x: number; z: number } {
   const angle = Math.random() * Math.PI * 2 + idx * 1.1;
-  const r = cfg.orbitRadius * (0.62 + Math.random() * 0.55);
+  const r = cfg.orbitRadius * (0.65 + Math.random() * 0.55);
   return {
     x: centerX + Math.cos(angle) * r,
     z: centerZ + Math.sin(angle) * r,
   };
 }
 
+function nowTimeStr(): string {
+  const d = new Date();
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
 /**
- * Armada 5 kapal kontainer AI tambahan yang berbagi model `container_ship.glb` (clone ringan,
- * tanpa download ulang!), menggunakan fisika `stepShipPhysics` + bow/stern thruster +
- * daya apung 4-titik di atas ombak Gerstner + penghindaran tabrakan antar kapal.
+ * Komponen pemuat satu kapal armada dengan model glTF CC0/CC-BY masing-masing
+ * (Ferry Indonesia, Tanker Minyak, Tanker LNG, Tugboat, Kapal Kontainer).
  */
-export function AiTrafficFleet({ playerShipRef }: AiTrafficFleetProps) {
-  const { scene } = useGLTF(SHIP_CONFIG.modelPath);
-  const setAiFleet = useGameStore((s) => s.setAiFleet);
-  const resetCount = useGameStore((s) => s.resetCount);
+function TrafficVesselMesh({
+  cfg,
+  setRef,
+}: {
+  cfg: TrafficShipConfig;
+  setRef: (el: THREE.Group | null) => void;
+}) {
+  const { scene } = useGLTF(cfg.modelPath);
 
-  const shipRefs = useRef<Array<THREE.Group | null>>([]);
-  const wakeMeshRef = useRef<THREE.InstancedMesh>(null);
-  const hudTimerRef = useRef(0);
-
-  // Hitung normalisasi dasar satu kali dari model sumber
-  const baseNorm = useMemo(() => {
+  const normalized = useMemo(() => {
     scene.updateMatrixWorld(true);
     const box = new THREE.Box3().setFromObject(scene);
     const size = new THREE.Vector3();
@@ -118,31 +125,59 @@ export function AiTrafficFleet({ playerShipRef }: AiTrafficFleetProps) {
     box.getCenter(center);
     const horizontalMax = Math.max(size.x, size.z, 0.001);
     const autoYaw = size.x > size.z ? Math.PI / 2 : 0;
+    const scale = cfg.targetLength / horizontalMax;
+    const clone = scene.clone(true);
+    clone.traverse((child) => {
+      if ((child as THREE.Mesh).isMesh) {
+        const m = child as THREE.Mesh;
+        m.castShadow = false;
+        m.receiveShadow = true;
+      }
+    });
     return {
-      horizontalMax,
+      object: clone,
+      scale,
       offset: new THREE.Vector3(-center.x, -box.min.y, -center.z),
       autoYaw,
     };
-  }, [scene]);
+  }, [scene, cfg.targetLength]);
 
-  // Clone hierarchy ringan (berbagi BufferGeometry & Material GPU!)
-  const clonedScenes = useMemo(() => {
-    return TRAFFIC_CONTAINER_FLEET.map((cfg) => {
-      const clone = scene.clone(true);
-      clone.traverse((child) => {
-        if ((child as THREE.Mesh).isMesh) {
-          const m = child as THREE.Mesh;
-          m.castShadow = false;
-          m.receiveShadow = true;
-        }
-      });
-      return {
-        cfg,
-        object: clone,
-        scale: cfg.targetLength / baseNorm.horizontalMax,
-      };
-    });
-  }, [scene, baseNorm]);
+  return (
+    <group
+      name={`traffic-ship-${cfg.id}`}
+      ref={setRef}
+      position={[cfg.spawnOffsetX, SHIP_CONFIG.waterlineOffset, cfg.spawnOffsetZ]}
+    >
+      <group rotation={[0, normalized.autoYaw + cfg.modelHeadingOffsetRad, 0]}>
+        <group scale={normalized.scale}>
+          <group position={normalized.offset}>
+            <primitive object={normalized.object} />
+          </group>
+        </group>
+      </group>
+    </group>
+  );
+}
+
+// Preload seluruh model CC0 agar kapal tampil mulus tanpa pop-in
+Object.values(VESSEL_MODEL_PATHS).forEach((path) => useGLTF.preload(path));
+
+/**
+ * Armada 6 kapal Indonesia/Niaga (Ferry, Tanker Minyak, Tanker LNG, Tugboat, 2 Kontainer)
+ * + Solver Kolisi N×N seluruh kapal & 5 dermaga
+ * + Sistem Radio SOLAS (Mayday otomatis + koordinat LS/BT + penyelamatan AI)
+ * + Lalu lintas komunikasi antar kapal & kapal-ke-pelabuhan secara hidup!
+ */
+export function AiTrafficFleet({ playerShipRef }: AiTrafficFleetProps) {
+  const setAiFleet = useGameStore((s) => s.setAiFleet);
+  const resetCount = useGameStore((s) => s.resetCount);
+
+  const shipRefs = useRef<Array<THREE.Group | null>>([]);
+  const wakeMeshRef = useRef<THREE.InstancedMesh>(null);
+  const hudTimerRef = useRef(0);
+  const chatterTimerRef = useRef(18);
+  const chatterIndexRef = useRef(0);
+  const lastSeaLabelRef = useRef('');
 
   const fleetRef = useRef<FleetRuntime[]>(
     TRAFFIC_CONTAINER_FLEET.map((cfg, idx) => {
@@ -153,7 +188,7 @@ export function AiTrafficFleet({ playerShipRef }: AiTrafficFleetProps) {
           x: cfg.spawnOffsetX,
           z: cfg.spawnOffsetZ,
           heading: cfg.initialHeadingRad,
-          speed: cfg.cruiseThrottle * 7.5,
+          speed: cfg.cruiseThrottle * 7.2,
           swaySpeed: 0,
           yawRate: 0,
           rudderNormalized: 0,
@@ -170,34 +205,54 @@ export function AiTrafficFleet({ playerShipRef }: AiTrafficFleetProps) {
         roll: 0,
         rollVel: 0,
         avoiding: false,
+        rescuing: false,
         wakeAccum: 0,
         wakeCursor: 0,
       };
     })
   );
 
-  // Reset posisi saat pemain menekan tombol Reset
+  // Reset posisi & kerusakan saat pemain menekan tombol Reset
   useEffect(() => {
     if (resetCount === 0) return;
     const p = shipPhysicsBridge.player;
+    shipPhysicsBridge.maydayFiredIds.clear();
+    shipPhysicsBridge.spawnGraceTimer = 2.6;
     fleetRef.current.forEach((item, idx) => {
       item.body.x = p.x + item.cfg.spawnOffsetX;
       item.body.z = p.z + item.cfg.spawnOffsetZ;
       item.body.heading = item.cfg.initialHeadingRad;
-      item.body.speed = item.cfg.cruiseThrottle * 7.5;
+      item.body.speed = item.cfg.cruiseThrottle * 7.2;
       item.body.swaySpeed = 0;
       item.body.yawRate = 0;
       item.body.actualThrottle = item.cfg.cruiseThrottle;
       item.body.bowActualThrust = 0;
       item.body.sternActualThrust = 0;
       item.avoiding = false;
+      item.rescuing = false;
       const wp = pickNewWaypoint(item.cfg, p.x, p.z, idx);
       item.waypointX = wp.x;
       item.waypointZ = wp.z;
+      const fb = shipPhysicsBridge.fleet[idx];
+      if (fb) {
+        fb.x = item.body.x;
+        fb.z = item.body.z;
+        fb.heading = item.body.heading;
+        fb.damagePct = 0;
+        fb.sinkDepth = 0;
+        fb.listAngle = 0;
+        fb.sinking = false;
+        fb.scraping = false;
+        fb.impulseX = 0;
+        fb.impulseZ = 0;
+        fb.impulseYaw = 0;
+        fb.impulseRoll = 0;
+        fb.marks.length = 0;
+      }
     });
   }, [resetCount]);
 
-  // Wake instanced mesh bersama seluruh 5 kapal kontainer AI
+  // Wake instanced mesh bersama seluruh 6 kapal armada
   const foamTex = useMemo(() => createSoftFoamTexture(), []);
   const wakeAlphas = useMemo(() => new Float32Array(TOTAL_WAKE_PATCHES), []);
   const wakePatches = useMemo(
@@ -244,32 +299,80 @@ export function AiTrafficFleet({ playerShipRef }: AiTrafficFleetProps) {
     const dt = Math.min(rawDelta, 0.05);
     const t = state.clock.getElapsedTime();
     const env = computeEnvironmentAtTime(t);
+    const seaState = sampleSeaState(t);
+    const gs = useGameStore.getState();
+
+    if (seaState.label !== lastSeaLabelRef.current) {
+      lastSeaLabelRef.current = seaState.label;
+      gs.setSeaStateLabel(seaState.label);
+    }
+
     const player = playerShipRef.current;
     const px = player ? player.position.x : shipPhysicsBridge.player.x;
     const pz = player ? player.position.z : shipPhysicsBridge.player.z;
     const aiBody = shipPhysicsBridge.ai;
     const items = fleetRef.current;
+    const activeMayday = gs.maydayAlert;
 
+    // 1. Step fisika tiap kapal armada (hukum fisika identik dengan pemain!)
     for (let i = 0; i < items.length; i++) {
       const item = items[i];
       const cfg = item.cfg;
       const b = item.body;
+      const fb = shipPhysicsBridge.fleet[i];
       const group = shipRefs.current[i];
 
-      // Pilih waypoint baru bila sudah dekat atau terlalu jauh dari pemain
-      const distPlayer = Math.hypot(b.x - px, b.z - pz);
-      const distWp = Math.hypot(item.waypointX - b.x, item.waypointZ - b.z);
-      if (distWp < 38 || distPlayer > cfg.orbitRadius * 1.95) {
-        const nextWp = pickNewWaypoint(cfg, px, pz, i);
-        item.waypointX = nextWp.x;
-        item.waypointZ = nextWp.z;
+      // Terapkan impuls tabrakan dari frame sebelumnya
+      if (fb) {
+        if (Math.abs(fb.impulseX) > 0.001 || Math.abs(fb.impulseZ) > 0.001) {
+          const fx0 = Math.sin(b.heading);
+          const fz0 = Math.cos(b.heading);
+          const portX0 = Math.cos(b.heading);
+          const portZ0 = -Math.sin(b.heading);
+          b.speed += fb.impulseX * fx0 + fb.impulseZ * fz0;
+          b.swaySpeed += fb.impulseX * portX0 + fb.impulseZ * portZ0;
+          fb.impulseX = 0;
+          fb.impulseZ = 0;
+        }
+        if (Math.abs(fb.impulseYaw) > 0.0001) {
+          b.yawRate += fb.impulseYaw;
+          fb.impulseYaw = 0;
+        }
+        if (Math.abs(fb.impulseRoll) > 0.0001) {
+          item.rollVel += fb.impulseRoll * 1.4;
+          fb.impulseRoll = 0;
+        }
       }
 
-      // Hitung vektor kemudi menuju waypoint + vektor hindar rintangan (pemain, AI-USS, & sesama kontainer)
+      const isSinking = Boolean(fb?.sinking);
+      if (isSinking && fb) {
+        fb.sinkDepth = Math.min(8.5, fb.sinkDepth + dt * 0.24);
+      }
+
+      // Prioritas SOLAS: jika ada Mayday aktif & kapal ini bukan korban, wajib meluncur menolong!
+      const shouldRescue =
+        !isSinking &&
+        Boolean(activeMayday && activeMayday.active && activeMayday.vesselId !== cfg.id);
+      item.rescuing = shouldRescue;
+
+      if (shouldRescue && activeMayday) {
+        item.waypointX = activeMayday.posX + (i % 2 === 0 ? 45 : -45);
+        item.waypointZ = activeMayday.posZ + (i % 3 === 0 ? 42 : -36);
+      } else {
+        const distPlayer = Math.hypot(b.x - px, b.z - pz);
+        const distWp = Math.hypot(b.x - item.waypointX, b.z - item.waypointZ);
+        if (distWp < 58 || distPlayer > cfg.orbitRadius * 2.2) {
+          const wp = pickNewWaypoint(cfg, px, pz, i);
+          item.waypointX = wp.x;
+          item.waypointZ = wp.z;
+        }
+      }
+
+      const distWp = Math.hypot(b.x - item.waypointX, b.z - item.waypointZ);
       let desiredX = (item.waypointX - b.x) / Math.max(1, distWp);
       let desiredZ = (item.waypointZ - b.z) / Math.max(1, distWp);
       let avoid = false;
-      let throttleTarget = cfg.cruiseThrottle;
+      let throttleTarget = shouldRescue ? Math.min(0.75, cfg.cruiseThrottle + 0.22) : cfg.cruiseThrottle;
       let bowThrust = 0;
       let sternThrust = 0;
 
@@ -283,39 +386,49 @@ export function AiTrafficFleet({ playerShipRef }: AiTrafficFleetProps) {
           desiredZ += (dz / d) * factor;
           if (d < safeDist * 0.72) {
             avoid = true;
-            throttleTarget = Math.min(throttleTarget, 0.24);
+            throttleTarget = Math.min(throttleTarget, 0.22);
           }
         }
       };
 
-      addRepulsion(px, pz, 118, 3.4);
-      addRepulsion(aiBody.x, aiBody.z, 128, 3.2);
+      // Hindari kapal pemain, AI-USS, sesama kapal armada, & seluruh 5 daratan/dermaga
+      if (!shouldRescue || activeMayday?.vesselId !== 'player') {
+        addRepulsion(px, pz, 118, 3.4);
+      }
+      if (!shouldRescue || activeMayday?.vesselId !== 'ai-uss') {
+        addRepulsion(aiBody.x, aiBody.z, 128, 3.2);
+      }
       for (let j = 0; j < items.length; j++) {
         if (j === i) continue;
         addRepulsion(items[j].body.x, items[j].body.z, 108, 2.8);
+      }
+      for (const port of INDONESIAN_PORTS) {
+        addRepulsion(port.x, port.z, port.landRadius + 78, 4.5);
+      }
+
+      if (isSinking) {
+        throttleTarget = 0;
       }
 
       const desiredHeading = Math.atan2(desiredX, desiredZ);
       const err = normalizeAngleDiff(desiredHeading, b.heading);
       const wheelTarget = THREE.MathUtils.clamp(-err / 0.65, -1, 1);
 
-      // Gunakan bow/stern thruster otomatis saat belok tajam atau menghindari tabrakan
-      if (avoid || Math.abs(err) > 0.55) {
-        const turnSign = err >= 0 ? -1 : 1; // thruster + mendorong haluan ke kiri/kanan sesuai torsi
+      if (!isSinking && (avoid || Math.abs(err) > 0.52)) {
+        const turnSign = err >= 0 ? -1 : 1;
         bowThrust = turnSign * Math.min(0.85, Math.abs(err) * 0.85);
         sternThrust = -turnSign * Math.min(0.65, Math.abs(err) * 0.65);
       }
-
       item.avoiding = avoid;
 
-      // Jalankan mesin fisika kapal yang SAMA dengan pemain & AI-USS!
       const params = createBaseShipParams(cfg.massTonnes, {
-        maxForwardSpeed: 13.8,
+        maxForwardSpeed: cfg.modelKey === 'tugboat' ? 15.2 : 13.6,
         maxReverseSpeed: 4.5,
-        thrusterLateralAccel: 1.22,
-        thrusterYawTorque: 1.5,
+        thrusterLateralAccel: cfg.modelKey === 'tugboat' ? 2.1 : 1.24,
+        thrusterYawTorque: cfg.modelKey === 'tugboat' ? 2.3 : 1.52,
       });
 
+      const sinkFactor = fb?.sinking ? Math.max(0.08, 1 - fb.sinkDepth / 5.5) : 1;
       const step = stepShipPhysics(
         b,
         {
@@ -323,7 +436,7 @@ export function AiTrafficFleet({ playerShipRef }: AiTrafficFleetProps) {
           wheelTarget,
           bowThrustTarget: bowThrust,
           sternThrustTarget: sternThrust,
-          sinkPowerFactor: 1,
+          sinkPowerFactor: sinkFactor,
           allowCurrentRudderHang: false,
         },
         params,
@@ -333,19 +446,17 @@ export function AiTrafficFleet({ playerShipRef }: AiTrafficFleetProps) {
         sampleSeaDepth(b.x, b.z)
       );
 
-      // Sinkronkan ke jembatan fisika bersama (agar shader laut memunculkan gelombang haluan tiap kapal!)
-      const bridgeBody = shipPhysicsBridge.fleet[i];
-      if (bridgeBody) {
-        bridgeBody.x = b.x;
-        bridgeBody.z = b.z;
-        bridgeBody.vx = step.vx;
-        bridgeBody.vz = step.vz;
-        bridgeBody.heading = b.heading;
-        bridgeBody.yawRate = b.yawRate;
-        bridgeBody.speed = b.speed;
-        bridgeBody.swaySpeed = b.swaySpeed;
-        bridgeBody.bowActualThrust = b.bowActualThrust;
-        bridgeBody.sternActualThrust = b.sternActualThrust;
+      if (fb) {
+        fb.x = b.x;
+        fb.z = b.z;
+        fb.vx = step.vx;
+        fb.vz = step.vz;
+        fb.heading = b.heading;
+        fb.yawRate = b.yawRate;
+        fb.speed = b.speed;
+        fb.swaySpeed = b.swaySpeed;
+        fb.bowActualThrust = b.bowActualThrust;
+        fb.sternActualThrust = b.sternActualThrust;
       }
 
       // Daya apung 4-titik di atas ombak Gerstner real-time
@@ -367,12 +478,18 @@ export function AiTrafficFleet({ playerShipRef }: AiTrafficFleetProps) {
       const avgPort = (hBowP + hStnP) * 0.5;
       const avgStbd = (hBowS + hStnS) * 0.5;
 
-      const targetHeave = SHIP_CONFIG.waterlineOffset + avgH * 0.85;
-      const targetPitch = THREE.MathUtils.clamp(Math.atan2(avgStn - avgBow, halfLen * 2) * 0.85, -0.11, 0.11);
-      const targetRoll = THREE.MathUtils.clamp(
-        Math.atan2(avgPort - avgStbd, halfBeam * 2) * 0.72 + step.rawTurnRollRad,
+      const sinkDepth = fb?.sinkDepth ?? 0;
+      const listAngle = fb?.listAngle ?? 0;
+      const targetHeave = SHIP_CONFIG.waterlineOffset + avgH * 0.85 - sinkDepth;
+      const targetPitch = THREE.MathUtils.clamp(
+        Math.atan2(avgStn - avgBow, halfLen * 2) * 0.85 + (isSinking ? sinkDepth * 0.025 : 0),
         -0.14,
-        0.14
+        0.22
+      );
+      const targetRoll = THREE.MathUtils.clamp(
+        Math.atan2(avgPort - avgStbd, halfBeam * 2) * 0.72 + step.rawTurnRollRad + listAngle,
+        -0.30,
+        0.30
       );
 
       item.heaveVel += ((targetHeave - item.heave) * 12 - item.heaveVel * 4.8) * dt;
@@ -388,9 +505,9 @@ export function AiTrafficFleet({ playerShipRef }: AiTrafficFleetProps) {
         group.rotation.set(item.pitch, b.heading, item.roll);
       }
 
-      // Tambah buih jejak buritan
+      // Buih jejak buritan
       item.wakeAccum += dt;
-      if (item.wakeAccum >= 0.24 && Math.abs(b.speed) > 0.6) {
+      if (item.wakeAccum >= 0.24 && Math.abs(b.speed) > 0.6 && !isSinking) {
         item.wakeAccum = 0;
         const slot = i * PATCHES_PER_SHIP + item.wakeCursor;
         item.wakeCursor = (item.wakeCursor + 1) % PATCHES_PER_SHIP;
@@ -398,14 +515,125 @@ export function AiTrafficFleet({ playerShipRef }: AiTrafficFleetProps) {
         wp.x = b.x - fwdX * (cfg.targetLength * 0.48);
         wp.z = b.z - fwdZ * (cfg.targetLength * 0.48);
         wp.heading = b.heading;
-        wp.life = 5.2;
-        wp.maxLife = 5.2;
-        wp.w = 4.6;
-        wp.l = 7.2;
+        wp.life = 5.0;
+        wp.maxLife = 5.0;
+        wp.w = Math.max(2.6, cfg.halfBeam * 1.12);
+        wp.l = Math.max(4.4, cfg.targetLength * 0.16);
       }
     }
 
-    // Perbarui instanced wake semua 5 kapal kontainer
+    // 2. RESOLVER KOLISI N×N SELURUH KAPAL (Pemain, AI-USS, 6 Armada) + 5 Dermaga!
+    if (shipPhysicsBridge.spawnGraceTimer > 0) {
+      shipPhysicsBridge.spawnGraceTimer = Math.max(0, shipPhysicsBridge.spawnGraceTimer - dt);
+    } else {
+      const allBodies = [shipPhysicsBridge.player, shipPhysicsBridge.ai, ...shipPhysicsBridge.fleet];
+      const events = resolveAllWorldCollisions(allBodies, dt, INDONESIAN_PORTS);
+
+      for (const ev of events) {
+        if (ev.severe || ev.approachSpeed > 0.6) {
+          shipPhysicsBridge.lastContactX = ev.contactX;
+          shipPhysicsBridge.lastContactZ = ev.contactZ;
+          shipPhysicsBridge.lastContactTimer = 0.45;
+          shipPhysicsBridge.lastContactSeverity = ev.severe ? 1 : 0.45;
+          shipPhysicsBridge.lastContactVesselA = ev.bodyA.name;
+          shipPhysicsBridge.lastContactVesselB = ev.bodyB?.name ?? ev.port?.name ?? '';
+        }
+
+        // Siaran darurat SOLAS MAYDAY otomatis jika ada kapal BARU tenggelam!
+        for (const sinkId of ev.newlySinkingIds) {
+          if (shipPhysicsBridge.maydayFiredIds.has(sinkId)) continue;
+          shipPhysicsBridge.maydayFiredIds.add(sinkId);
+          const victim = allBodies.find((body) => body.id === sinkId);
+          if (!victim) continue;
+          const coords = worldToMaritimeCoords(victim.x, victim.z);
+          const displayText =
+            `MAYDAY MAYDAY MAYDAY! Di sini ${victim.name} (IMO ${victim.imoNumber}). ` +
+            `Lambung rusak berat dan kapal mulai tenggelam di posisi ${coords.latLabel}, ${coords.lonLabel}, ` +
+            `sekitar ${coords.nearestPortKm} km dari ${coords.nearestPortName}. Semua kapal di dekat sini mohon segera datang menolong! Ganti.`;
+          const speechText =
+            `Maydei, Maydei, Maydei! Di sini ${victim.name}, I M O ${victim.imoNumber}. ` +
+            `Kapal kami mulai tenggelam di koordinat ${coords.speechLabel}, ` +
+            `sekitar ${coords.nearestPortKm.replace('.', ' koma ')} kilometer dari ${coords.nearestPortName}. ` +
+            `Seluruh kapal di sekitar harap segera menuju lokasi untuk penyelamatan!`;
+
+          gs.setMaydayAlert({
+            id: Date.now(),
+            vesselId: victim.id,
+            vesselName: victim.name,
+            imoNumber: victim.imoNumber,
+            latLabel: coords.latLabel,
+            lonLabel: coords.lonLabel,
+            nearestPortName: coords.nearestPortName,
+            nearestPortKm: coords.nearestPortKm,
+            posX: victim.x,
+            posZ: victim.z,
+            displayText,
+            speechText,
+            active: true,
+          });
+          gs.appendRadioChatter({
+            id: Date.now() + 1,
+            fromId: victim.id,
+            fromName: victim.name,
+            fromImo: victim.imoNumber,
+            toName: 'SEMUA STASIUN (SOLAS)',
+            channel: 'CH 16',
+            text: displayText,
+            time: nowTimeStr(),
+            kind: 'mayday',
+          });
+          gs.setIncomingCall({
+            id: Date.now() + 2,
+            vesselId: victim.id === 'player' ? 'km-baruna' : victim.id,
+            reason: 'mayday',
+            text: displayText,
+            urgent: true,
+          });
+        }
+      }
+    }
+
+    // 3. Komunikasi hidup antar kapal AI & kapal ke pelabuhan (CH 16 monitoring feed)
+    if (gs.screen === 'playing') {
+      chatterTimerRef.current -= dt;
+      if (chatterTimerRef.current <= 0) {
+        chatterTimerRef.current = 26 + Math.random() * 14;
+        const idx = chatterIndexRef.current % 6;
+        chatterIndexRef.current++;
+        const shipA = TRAFFIC_CONTAINER_FLEET[idx % TRAFFIC_CONTAINER_FLEET.length];
+        const shipB = TRAFFIC_CONTAINER_FLEET[(idx + 2) % TRAFFIC_CONTAINER_FLEET.length];
+        const port = INDONESIAN_PORTS[idx % INDONESIAN_PORTS.length];
+        const entry: RadioChatterEntry =
+          idx % 2 === 0
+            ? {
+                id: Date.now(),
+                fromId: shipA.id,
+                fromName: shipA.name,
+                fromImo: shipA.imoNumber,
+                toName: port.name,
+                channel: port.workingChannel,
+                text: `${port.name}, di sini ${shipA.name} IMO ${shipA.imoNumber}. Mohon laporan antrean sandar dermaga nomor ${port.berthNumber}. Ganti.`,
+                time: nowTimeStr(),
+                kind: 'port',
+                voiceStyle: shipA.voiceStyle,
+              }
+            : {
+                id: Date.now(),
+                fromId: shipA.id,
+                fromName: shipA.name,
+                fromImo: shipA.imoNumber,
+                toName: shipB.name,
+                channel: shipB.workingChannel,
+                text: `${shipB.name} IMO ${shipB.imoNumber}, kami menjaga alur aman sesuai aturan SOLAS. Silakan lanjutkan papasan sisi kiri. Ganti.`,
+                time: nowTimeStr(),
+                kind: 'chatter',
+                voiceStyle: shipA.voiceStyle,
+              };
+        gs.appendRadioChatter(entry);
+      }
+    }
+
+    // 4. Perbarui instanced wake semua 6 kapal
     const wakeMesh = wakeMeshRef.current;
     if (wakeMesh) {
       const alphaAttr = wakeGeo.getAttribute('aAlpha') as THREE.InstancedBufferAttribute;
@@ -433,20 +661,23 @@ export function AiTrafficFleet({ playerShipRef }: AiTrafficFleetProps) {
       alphaAttr.needsUpdate = true;
     }
 
-    // Publish telemetri armada ke radar (~6 Hz agar ringan!)
+    // 5. Publish telemetri armada ke Radar (~6 Hz)
     hudTimerRef.current += dt;
     if (hudTimerRef.current >= 0.16) {
       hudTimerRef.current = 0;
-      const telemetry: TrafficShipTelemetry[] = items.map((item) => {
+      const telemetry: TrafficShipTelemetry[] = items.map((item, idx) => {
         const dx = item.body.x - px;
         const dz = item.body.z - pz;
         const distanceMeters = Math.hypot(dx, dz) * GAME_CONFIG.worldMetersPerUnit;
         const bearingDeg = ((-THREE.MathUtils.radToDeg(Math.atan2(dx, dz)) % 360) + 360) % 360;
         const headingDeg = ((-THREE.MathUtils.radToDeg(item.body.heading) % 360) + 360) % 360;
+        const fb = shipPhysicsBridge.fleet[idx];
         return {
           id: item.cfg.id,
           name: item.cfg.name,
           htNumber: item.cfg.htNumber,
+          imoNumber: item.cfg.imoNumber,
+          modelType: item.cfg.vesselTypeLabel,
           posX: item.body.x,
           posZ: item.body.z,
           headingDeg,
@@ -455,6 +686,9 @@ export function AiTrafficFleet({ playerShipRef }: AiTrafficFleetProps) {
           bearingDeg,
           color: item.cfg.radarColor,
           avoiding: item.avoiding,
+          hullDamagePct: fb?.damagePct ?? 0,
+          sinking: Boolean(fb?.sinking),
+          rescuing: item.rescuing,
         };
       });
       setAiFleet(telemetry);
@@ -463,23 +697,14 @@ export function AiTrafficFleet({ playerShipRef }: AiTrafficFleetProps) {
 
   return (
     <>
-      {clonedScenes.map(({ cfg, object, scale }, idx) => (
-        <group
+      {TRAFFIC_CONTAINER_FLEET.map((cfg, idx) => (
+        <TrafficVesselMesh
           key={cfg.id}
-          name={`traffic-ship-${cfg.id}`}
-          ref={(el) => {
+          cfg={cfg}
+          setRef={(el) => {
             shipRefs.current[idx] = el;
           }}
-          position={[cfg.spawnOffsetX, SHIP_CONFIG.waterlineOffset, cfg.spawnOffsetZ]}
-        >
-          <group rotation={[0, baseNorm.autoYaw + SHIP_CONFIG.headingOffsetRad, 0]}>
-            <group scale={scale}>
-              <group position={baseNorm.offset}>
-                <primitive object={object} />
-              </group>
-            </group>
-          </group>
-        </group>
+        />
       ))}
       <instancedMesh
         ref={wakeMeshRef}

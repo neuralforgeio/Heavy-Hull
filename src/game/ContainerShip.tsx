@@ -3,7 +3,10 @@ import { useGLTF } from '@react-three/drei';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { sampleOceanHeight, sampleSeaDepth } from '../config/oceanConfig';
+import { estimateTravelSeconds, findPortById, formatEtaLabel, getPortBerthTarget } from '../config/portsConfig';
 import { SHIP_CONFIG } from '../config/shipConfig';
+import { computeSolasPassAsternRoute } from '../utils/solasRouting';
+import type { TrafficTrack } from '../utils/solasRouting';
 import { useShipControls } from '../hooks/useShipControls';
 import { useGameStore } from '../store/useGameStore';
 import { resetShipBridgeBody, shipPhysicsBridge } from './shipPhysicsBridge';
@@ -128,172 +131,6 @@ function rigOriginalHullParts(root: THREE.Object3D): {
   };
 }
 
-function resolveShipCollision(dt: number) {
-  if (shipPhysicsBridge.spawnGraceTimer > 0) {
-    shipPhysicsBridge.spawnGraceTimer = Math.max(0, shipPhysicsBridge.spawnGraceTimer - dt);
-    shipPhysicsBridge.player.scraping = false;
-    shipPhysicsBridge.ai.scraping = false;
-    return;
-  }
-  const A = shipPhysicsBridge.player;
-  const B = shipPhysicsBridge.ai;
-
-  const quickDist = Math.hypot(A.x - B.x, A.z - B.z);
-  if (quickDist > A.halfLen + B.halfLen + A.halfBeam + B.halfBeam + 4) {
-    A.scraping = false;
-    B.scraping = false;
-    return;
-  }
-
-  const fwdAx = Math.sin(A.heading);
-  const fwdAz = Math.cos(A.heading);
-  const fwdBx = Math.sin(B.heading);
-  const fwdBz = Math.cos(B.heading);
-
-  const offsetsA = [-A.halfLen * 0.72, 0, A.halfLen * 0.72];
-  const offsetsB = [-B.halfLen * 0.74, 0, B.halfLen * 0.74];
-  const rA = A.halfBeam * 1.05;
-  const rB = B.halfBeam * 0.92;
-
-  let hitFound = false;
-  let maxOverlap = 0;
-  let nx = 0;
-  let nz = 0;
-  let contactX = 0;
-  let contactZ = 0;
-
-  for (const oa of offsetsA) {
-    const ax = A.x + fwdAx * oa;
-    const az = A.z + fwdAz * oa;
-    for (const ob of offsetsB) {
-      const bx = B.x + fwdBx * ob;
-      const bz = B.z + fwdBz * ob;
-      const dx = ax - bx;
-      const dz = az - bz;
-      const d = Math.hypot(dx, dz);
-      const minD = rA + rB;
-      if (d < minD && d > 0.001) {
-        const overlap = minD - d;
-        if (overlap > maxOverlap) {
-          maxOverlap = overlap;
-          nx = dx / d;
-          nz = dz / d;
-          contactX = (ax + bx) * 0.5;
-          contactZ = (az + bz) * 0.5;
-          hitFound = true;
-        }
-      }
-    }
-  }
-
-  if (!hitFound) {
-    A.scraping = false;
-    B.scraping = false;
-    return;
-  }
-
-  const totalMass = A.mass + B.mass;
-  const shareA = B.mass / totalMass;
-  const shareB = A.mass / totalMass;
-  A.x += nx * maxOverlap * shareA * 1.05;
-  A.z += nz * maxOverlap * shareA * 1.05;
-  B.x -= nx * maxOverlap * shareB * 1.05;
-  B.z -= nz * maxOverlap * shareB * 1.05;
-
-  const rvx = A.vx - B.vx;
-  const rvz = A.vz - B.vz;
-  const relNormalSpeed = rvx * nx + rvz * nz;
-  const approachSpeed = Math.max(0, -relNormalSpeed);
-  const tx = -nz;
-  const tz = nx;
-  const relTangentSpeed = Math.abs(rvx * tx + rvz * tz);
-
-  A.scraping = true;
-  B.scraping = true;
-
-  if (relNormalSpeed < 0) {
-    const restitution = approachSpeed > 3.6 ? 0.52 : 0.22;
-    const impulse = (-(1 + restitution) * relNormalSpeed) / (1 / A.mass + 1 / B.mass);
-    A.impulseX += (impulse * nx) / A.mass;
-    A.impulseZ += (impulse * nz) / A.mass;
-    B.impulseX -= (impulse * nx) / B.mass;
-    B.impulseZ -= (impulse * nz) / B.mass;
-
-    const relAx = contactX - A.x;
-    const relAz = contactZ - A.z;
-    const relBx = contactX - B.x;
-    const relBz = contactZ - B.z;
-
-    A.impulseYaw += THREE.MathUtils.clamp((relAz * nx - relAx * nz) * approachSpeed * 0.004, -0.18, 0.18);
-    B.impulseYaw -= THREE.MathUtils.clamp((relBz * nx - relBx * nz) * approachSpeed * 0.003, -0.12, 0.12);
-
-    const portAx = Math.cos(A.heading);
-    const portAz = -Math.sin(A.heading);
-    const hitSideA = relAx * portAx + relAz * portAz >= 0 ? 1 : -1;
-    A.impulseRoll += hitSideA * THREE.MathUtils.clamp(approachSpeed * 0.015, 0.01, 0.14);
-
-    const severe = approachSpeed >= 3.8;
-    const damageDelta = severe ? Math.min(48, 12 + approachSpeed * 4.5) : (0.6 + relTangentSpeed * 0.45) * dt * 3.5;
-
-    if (damageDelta > 0.2) {
-      A.damagePct = Math.min(100, A.damagePct + damageDelta);
-      B.damagePct = Math.min(100, B.damagePct + damageDelta * 0.72);
-      if (A.damagePct >= 75 && !A.sinking) {
-        A.sinking = true;
-        A.listAngle = hitSideA * 0.22;
-      }
-      if (B.damagePct >= 75 && !B.sinking) {
-        B.sinking = true;
-        const portBx = Math.cos(B.heading);
-        const portBz = -Math.sin(B.heading);
-        const hitSideB = relBx * portBx + relBz * portBz >= 0 ? 1 : -1;
-        B.listAngle = hitSideB * 0.18;
-      }
-    }
-
-    const addMark = (body: typeof A, isHeavy: boolean) => {
-      const fx = Math.sin(body.heading);
-      const fz = Math.cos(body.heading);
-      const px = Math.cos(body.heading);
-      const pz = -Math.sin(body.heading);
-      const dx = contactX - body.x;
-      const dz = contactZ - body.z;
-      const lz = THREE.MathUtils.clamp(dx * fx + dz * fz, -body.halfLen * 0.85, body.halfLen * 0.85);
-      const side = dx * px + dz * pz >= 0 ? 1 : -1;
-      const lx = side * (body.halfBeam * 0.99);
-      const ly = isHeavy ? 2.1 + Math.random() * 1.4 : 1.4 + Math.random() * 1.1;
-
-      if (body.marks.length >= 16) body.marks.shift();
-      const tooClose = body.marks.some((m) => Math.abs(m.lz - lz) < 2.2 && Math.sign(m.lx) === side);
-      if (!tooClose) {
-        body.marks.push({
-          lx,
-          ly,
-          lz,
-          size: isHeavy ? 2.8 + Math.random() * 1.4 : 1.6 + Math.random() * 1.2,
-          severity: isHeavy ? 1 : 0.35,
-          normalSignX: side,
-        });
-      }
-    };
-
-    if (approachSpeed > 0.6 || relTangentSpeed > 0.8) {
-      addMark(A, severe);
-      addMark(B, severe);
-      A.scrapeFlash = 0.28;
-      B.scrapeFlash = 0.28;
-      shipPhysicsBridge.lastContactX = contactX;
-      shipPhysicsBridge.lastContactZ = contactZ;
-      shipPhysicsBridge.lastContactTimer = 0.45;
-      shipPhysicsBridge.lastContactSeverity = severe ? 1 : 0.4;
-    }
-  } else {
-    A.speed *= Math.max(0, 1 - 1.2 * dt);
-    B.speed *= Math.max(0, 1 - 0.5 * dt);
-    A.damagePct = Math.min(100, A.damagePct + (0.4 + relTangentSpeed * 0.25) * dt);
-    B.damagePct = Math.min(100, B.damagePct + (0.25 + relTangentSpeed * 0.18) * dt);
-  }
-}
 
 export function ContainerShip({ shipRef }: ContainerShipProps) {
   const { scene } = useGLTF(SHIP_CONFIG.modelPath);
@@ -457,6 +294,89 @@ export function ContainerShip({ shipRef }: ContainerShipProps) {
     const kbRudder = (kb.left ? 1 : 0) - (kb.right ? 1 : 0);
     if (kbRudder !== 0) {
       store.setWheelTarget(THREE.MathUtils.clamp(latestStore.wheelTarget + kbRudder * 0.42 * dt, -1, 1));
+    } else if (latestStore.routePortId && !latestStore.wheelDragging && !b.sinking) {
+      // Sistem Rute Radar SOLAS/COLREGs:
+      // Garis putus-putus ke pelabuhan + otomatis belok sedikit KE KANAN jika kapal AI memotong jalur!
+      const destPort = findPortById(latestStore.routePortId);
+      if (destPort) {
+        const berth = getPortBerthTarget(destPort);
+        const tracks: TrafficTrack[] = [
+          {
+            id: 'ai-uss',
+            name: shipPhysicsBridge.ai.name,
+            x: shipPhysicsBridge.ai.x,
+            z: shipPhysicsBridge.ai.z,
+            vx: shipPhysicsBridge.ai.vx,
+            vz: shipPhysicsBridge.ai.vz,
+            headingRad: shipPhysicsBridge.ai.heading,
+            halfLen: shipPhysicsBridge.ai.halfLen,
+          },
+          ...shipPhysicsBridge.fleet.map((fb) => ({
+            id: fb.id,
+            name: fb.name,
+            x: fb.x,
+            z: fb.z,
+            vx: fb.vx,
+            vz: fb.vz,
+            headingRad: fb.heading,
+            halfLen: fb.halfLen,
+          })),
+        ];
+        const sol = computeSolasPassAsternRoute({
+          playerX: ship.position.x,
+          playerZ: ship.position.z,
+          playerSpeed: Math.abs(p.speed),
+          targetX: berth.x,
+          targetZ: berth.z,
+          traffic: tracks,
+        });
+        const distUnits = sol.distanceUnits;
+        if (distUnits < 28) {
+          // Sudah tiba di depan dermaga tujuan!
+          store.setRouteStatus({
+            portId: destPort.id,
+            portName: destPort.name,
+            berthNumber: destPort.berthNumber,
+            distanceKm: (distUnits * 0.004).toFixed(2),
+            etaLabel: 'Tiba',
+            avoiding: false,
+            starboardDeflectionDeg: 0,
+            threatName: null,
+            tcpaSec: null,
+            detourX: null,
+            detourZ: null,
+          });
+          if (latestStore.routeAutopilot && latestStore.throttleTarget > 0) {
+            store.setThrottleTarget(0);
+          }
+        } else {
+          const etaSec = estimateTravelSeconds(ship.position.x, ship.position.z, berth.x, berth.z, Math.max(8, Math.abs(p.speed) || 15.5));
+          // Throttle status update ringan (~5 Hz)
+          if (Math.floor(t * 5) !== Math.floor((t - dt) * 5)) {
+            store.setRouteStatus({
+              portId: destPort.id,
+              portName: destPort.name,
+              berthNumber: destPort.berthNumber,
+              distanceKm: ((distUnits * 4) / 1000).toFixed(2),
+              etaLabel: formatEtaLabel(etaSec),
+              avoiding: sol.avoiding,
+              starboardDeflectionDeg: sol.starboardDeflectionDeg,
+              threatName: sol.threatName,
+              tcpaSec: sol.tcpaSec,
+              detourX: sol.detourWaypointX,
+              detourZ: sol.detourWaypointZ,
+            });
+          }
+          if (latestStore.routeAutopilot) {
+            let err = sol.steeredHeadingRad - p.heading;
+            while (err > Math.PI) err -= Math.PI * 2;
+            while (err < -Math.PI) err += Math.PI * 2;
+            // Konvensi: wheelTarget positif = belok kiri (+heading), negatif = belok kanan (-heading)
+            const desiredWheel = THREE.MathUtils.clamp(-err / 0.55, -0.78, 0.78);
+            store.setWheelTarget(THREE.MathUtils.lerp(latestStore.wheelTarget, desiredWheel, Math.min(1, dt * 3.5)));
+          }
+        }
+      }
     } else if (
       latestStore.steeringAutoCenter &&
       !latestStore.wheelDragging &&
@@ -545,7 +465,7 @@ export function ContainerShip({ shipRef }: ContainerShipProps) {
     b.swaySpeed = p.swaySpeed;
     b.bowActualThrust = p.bowActualThrust;
     b.sternActualThrust = p.sternActualThrust;
-    resolveShipCollision(dt);
+    // Kolisi N×N seluruh kapal + 5 daratan/dermaga ditangani oleh resolveAllWorldCollisions di AiTrafficFleet.tsx
 
     ship.position.x = b.x;
     ship.position.z = b.z;

@@ -1,108 +1,83 @@
-# Heavy Hull — Container Voyage
+# Heavy Hull — Container Voyage (`v0.5.0`)
 
-[![Version](https://img.shields.io/badge/versi-v0.4.0-0ea5e9.svg)](CHANGELOG.md)
-[![License: MIT](https://img.shields.io/badge/Lisensi-MIT-22c55e.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/uji%20unit-30%20lulus-10b981.svg)](#pengujian-otomatis)
-[![Live Demo](https://img.shields.io/badge/demo-heavy--hull.vercel.app-000000.svg?logo=vercel)](https://heavy-hull.vercel.app)
+Simulator pelayaran kapal kontainer 3D realistis berbasis web dengan **Three.js / React Three Fiber**, fisika hidrodinamika terpadu untuk pemain maupun AI, **suara manusia neural Bahasa Indonesia (`msedge-tts`)**, **5 daratan & pelabuhan Indonesia**, **Radar Navigasi SOLAS interaktif**, serta **sistem tabrakan N×N & panggilan darurat MAYDAY**.
 
-Simulator kapal kontainer 3D berbasis web (**React 18 + Three.js + React Three Fiber + TypeScript + Zustand**) dengan **100% antarmuka Bahasa Indonesia**, **lautan Ultra Gerstner 8-gelombang**, mesin fisika maritim terpadu untuk pemain maupun **6 kapal AI**, audio mesin/ombak/klakson real-time, serta komunikasi **Radio HT VHF** bersuara laki-laki Bahasa Indonesia alami.
-
-> Demo langsung: **https://heavy-hull.vercel.app**
+[![Live Demo](https://img.shields.io/badge/Live%20Demo-heavy--hull.vercel.app-0ea5e9?style=for-the-badge)](https://heavy-hull.vercel.app)
+[![Version](https://img.shields.io/badge/Release-v0.5.0-10b981?style=for-the-badge)](./CHANGELOG.md)
+[![License: MIT](https://img.shields.io/badge/License-MIT-f59e0b?style=for-the-badge)](./LICENSE)
 
 ---
 
-## Fitur Utama
+## Fitur Utama `v0.5.0`
 
-### 1. Lautan Ultra Gerstner & Fisika Kompleks
-- **Spektrum Ombak 8-Komponen Gerstner/Trochoidal** (`src/config/oceanConfig.ts`): tersinkronisasi 100% antara vertex/fragment shader GPU dan daya apung kapal CPU (normal analitis, perpindahan horizontal puncak tajam, Jacobian whitecap, dan kecepatan orbital air).
-- **Grafik Air Ultra Realistis** (`src/game/InfiniteOcean.tsx`):
-  - Detail riak mikro animasi multi-lapis yang diredam otomatis pada jarak jauh (*anti-aliasing*).
-  - Penyerapan cahaya **Beer-Lambert** berbasis kedalaman laut nyata (`18 m` toska dangkal → `92 m` biru samudera pekat).
-  - **Subsurface Scattering (SSS)** turquoise-zamrud pada puncak ombak tipis.
-  - Pantulan langit, awan tipis, dan halo matahari fisik **Schlick Fresnel**.
-  - Kilau matahari **dual-lobe** dan buih renda prosedural (**FBM**) pada puncak ombak curam.
-  - **Kelvin V-wake** dan **bow wave** dinamis di sekeliling lambung pemain, `AI-USS`, dan seluruh 5 kapal kontainer AI.
-- **Pilihan Kualitas Laut** langsung di **Pengaturan → Grafis Laut** (*Ultra* vs *Standar*).
-
-### 2. Armada Ramai: 1 Kapal Induk + 5 Kapal Kontainer AI
-- Semua kapal mematuhi hukum fisika yang sama (`src/game/shipPhysicsCore.ts`): inersia massa, hambatan kuadratik air & angin, daun kemudi SOLAS, perairan dangkal, dan **Bow / Stern Thruster**.
-- **5 kapal kontainer AI tambahan** (`src/game/trafficFleet.ts`, `src/game/AiTrafficFleet.tsx`) datang dari berbagai arah mata angin dengan berbagi model `container_ship.glb` (tanpa unduhan ulang), jejak buih buritan, penghindaran tabrakan otomatis, blip di radar, serta saluran Radio HT sendiri.
-- **AI-USS** menggunakan autopilot thruster (`src/game/aiHelmController.ts`) untuk merapat tenang tanpa klakson saat diminta membantu, **tidak pernah meminta maaf hampir menabrak** saat sedang membantu (`src/game/collisionWarning.ts`), dan **mempertahankan sisi kawal aktif** (mis. *Kawal Kanan* + *Kebocoran Lambung* tetap berhenti di sisi **kanan**).
-
-### 3. Radio HT VHF (Suara Laki-Laki Natural & Dropdown Kanan)
-- **8 stasiun unik** dengan nomor HT & kanal VHF tersendiri (`src/utils/radioDirectory.ts`), dapat ditutup, diganti, dicari nomornya, dan dilanjutkan kembali tanpa menghapus riwayat.
-- **Suara laki-laki Bahasa Indonesia** (`src/utils/radioSync.ts`, `src/utils/radioVoice.ts`): memprioritaskan suara laki-laki Indonesia asli (`Microsoft Ardi` / `Andika`) dan otomatis menyesuaikan nada laki-laki halus pada perangkat Android Chrome yang hanya memiliki suara `Google Bahasa Indonesia`.
-- **Sinkronisasi teks & turn-taking ketat**: teks terbuka pelan kata-demi-kata mengikuti suara tanpa memotong pembicaraan lawan bicara.
-- **Dropdown `Saran ▾` di sisi kanan HT**: menggantikan deretan tombol besar yang sebelumnya menutupi chat di ponsel maupun laptop.
-
-### 4. Audio Mesin, Ombak & Klakson Instan
-- `engine-loop.mp3` dan `ocean-loop.mp3` dimuat secara independen dengan pemulihan otomatis saat interaksi pengguna (*pointerdown/touchstart/keydown/click*) serta fallback sintetis Web Audio bila berkas gagal dimuat.
-- `horn-ship.mp3` didekode ke Web Audio `AudioBuffer`, dipangkas jeda diam awalnya untuk respons instan, dan meluruh halus (*exponential fade-out*) saat tombol/tombol `H` dilepas.
-
-### 5. 100% Bahasa Indonesia & Radar Armada Ringkas
-- Seluruh antarmuka (`Mulai Main`, `Pengaturan`, `Panduan`, `Fisika`, `KEMUDI`, `HALUAN`, `BURITAN`, `KUNCI SINKRON`, `GAS MESIN`, `PENUH/STOP/MND`, `KEDALAMAN`, `PUTARAN`, `BELOK`, `MIRING`) sepenuhnya berbahasa Indonesia.
-- Header radar 1 baris rapi **`RADAR`** dengan mata angin `U/T/S/B`, menampilkan `AI-USS` dan seluruh **5 kapal kontainer AI**, lengkap dengan ukuran minimum **35%** dan mode **Mini**.
+- **Kamera Terkunci Tengah Kapal** — Memperbaiki bug offset kamera setelah keluar dari menu utama sehingga orbit kamera selalu berada tepat di pusat lambung pemain.
+- **Laut Ultra Tanpa Kotak-Kotak (`C∞` Analytical Waves + 2D Simplex Noise)** — Menghilangkan garis kisi bilinear (`vnoise`) pada pantulan matahari menggunakan turunan gelombang kapiler analitik & Simplex Noise (`snoise`), lengkap dengan perubahan **keadaan laut acak (Datar / Sedang / Tinggi, paling sering Sedang → Tinggi)** yang memengaruhi laju kapal dan hanyutan saat diam.
+- **Suara Manusia Neural Bahasa Indonesia (`/api/tts`)** — Menggunakan **`msedge-tts`** (`id-ID-ArdiNeural` & `id-ID-GadisNeural`) via Vercel Serverless Function dengan filter VHF maritim dan sirene DSC Mayday — tanpa suara kaku Google TTS bawaan browser.
+- **Armada Indonesia 3D Beragam Model Asli (CC0 & CC-BY)** — Ferry Nusantara, Tanker Minyak, Tanker LNG, Tugboat Penyelamat, 2 Kapal Kontainer, dan Kapal Induk Patroli `AI-USS` yang **tidak pernah bersandar di dermaga** (selalu patroli bebas / menolong Mayday).
+- **Nomor IMO 7-Digit Unik & Komunikasi Antar Kapal + Dermaga** — Seluruh kapal dan pelabuhan memiliki identitas unik, dapat dihubungi lewat Radio HT, serta menghasilkan **lalu lintas komunikasi langsung antar kapal AI dan pelabuhan di CH 16**.
+- **5 Daratan & Pelabuhan Indonesia (Jarak ±5 Menit Antar Port)** — Pelabuhan lengkap dengan pulau, dermaga beton, tumpukan kontainer, crane STS, gudang, menara kontrol, dan **mercusuar 3D CC0**.
+  - `Port #01 → #02`: ±5 menit
+  - `Port #02 → #03`: ±5 menit (`#01 → #03`: ±10 menit)
+  - `Port #03 → #04`: ±5 menit (`#01 → #04`: ±15 menit)
+  - `Port #04 → #05`: ±5 menit (`#01 → #05`: ±20 menit)
+- **Radar Navigasi SOLAS Interaktif & Auto-Belok Kanan (Pass Astern)** — Klik langsung ikon pelabuhan (`#01`–`#05`) di radar (zoom hingga `100 km`) untuk menarik **garis rute putus-putus**. Saat garis mendeteksi kapal AI memotong/melintas di depan, algoritma **COLREGs Rule 15/16 (`solasRouting.ts`)** menghitung defleksi **sedikit ke kanan (starboard)** agar kapal pemain melintas aman di **belakang buritan kapal AI**.
+- **Tabrakan N×N Nyata & Panggilan Darurat `MAYDAY`** — Seluruh kapal dan 5 daratan/dermaga memiliki kolisi solid bermassa (impuls, torsi yaw, kemiringan roll, goresan lambung). Saat kapal mana pun tenggelam (`kerusakan ≥ 75%`), sistem otomatis menyiarkan **`MAYDAY MAYDAY MAYDAY`** berisi Nama Kapal, IMO, koordinat **LS/BT derajat-menit**, dan jarak ke pelabuhan terdekat — lalu kapal AI di sekitar (termasuk `AI-USS` & `KM Baruna`) meluncur menolong!
+- **Peta Luas `500 km × 500 km`** — Batas wilayah pelayaran `±250 km` (`±62.500` unit dunia).
 
 ---
 
-## Daftar Nomor HT & Kanal VHF
+## Daftar Stasiun Radio HT & Nomor IMO (12 Stasiun Aktif)
 
-| Kapal / Stasiun | Nomor HT | Call Sign | Kanal Kerja | Frekuensi | Jenis |
-| --- | --- | --- | --- | --- | --- |
-| **Container Voyage** *(Pemain)* | `#0101` | `YB-101` | `CH 16` | `156.800 MHz` | Kapal Kontainer |
-| **AI-USS** | `#2406` | `CVN-65` | `CH 06` | `156.300 MHz` | Kapal Induk Pengawal (3D) |
-| **MV Nusantara** | `#3108` | `YDA-204` | `CH 08` | `156.400 MHz` | Kapal Kontainer (3D) |
-| **MV Samudera** | `#3209` | `YDB-309` | `CH 09` | `156.450 MHz` | Kapal Kontainer (3D) |
-| **MV Garuda** | `#3310` | `YDC-410` | `CH 10` | `156.500 MHz` | Kapal Kontainer (3D) |
-| **MV Sriwijaya** | `#3411` | `YDD-511` | `CH 11` | `156.550 MHz` | Kapal Kontainer (3D) |
-| **MV Kartika** | `#3513` | `YDE-613` | `CH 13` | `156.650 MHz` | Kapal Kontainer (3D) |
-| **KM Baruna** | `#4212` | `PKX-881` | `CH 12` | `156.600 MHz` | Kapal Tunda & Penyelamat |
-| **VTS Pelabuhan** | `#9014` | `VTS-01` | `CH 14` | `156.700 MHz` | Menara Lalu Lintas Laut |
+| Stasiun | Tipe / Model 3D | Nomor IMO / Kode | HT | Kanal VHF | Catatan |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **Container Voyage** *(Pemain)* | Kapal Kontainer | `9401013` | `#0101` | `CH 16` | Kapal utama |
+| **AI-USS** | Kapal Induk `uss_enterprise.glb` | `9652404` | `#2406` | `CH 06` | Patroli bebas · Tidak sandar |
+| **MV Nusantara** | Kontainer `container_ship.glb` | `9310800` | `#3108` | `CH 08` | Lalu lintas laut |
+| **KMP Kelud** | Ferry `indonesian_ferry.glb` | `9320908` | `#3209` | `CH 09` | Suara neural wanita/Indonesia |
+| **MT Garuda Energy** | Tanker Minyak `oil_tanker.glb` | `9331000` | `#3310` | `CH 10` | Tanker berat 82.000t |
+| **MT Tangguh Jaya** | Tanker LNG `lng_tanker.glb` | `9341108` | `#3411` | `CH 11` | Kargo gas alam cair |
+| **KM Baruna** | Tugboat `harbor_tugboat.glb` | `9421207` | `#4212` | `CH 12` | Kapal tunda & penyelamat |
+| **MV Sriwijaya** | Kontainer `container_ship.glb` | `9351309` | `#3513` | `CH 13` | Lalu lintas laut |
+| **Pelabuhan Tanjung Priok** | Dermaga `#01` · Jakarta | `ID-JKT01` | `#9001` | `CH 14` | 3 Crane STS · Mercusuar |
+| **Pelabuhan Tanjung Perak** | Dermaga `#02` · Surabaya | `ID-SUB02` | `#9002` | `CH 15` | 2 Crane STS · Energy Hub |
+| **Pelabuhan Belawan** | Dermaga `#03` · Medan | `ID-MES03` | `#9003` | `CH 17` | 2 Crane STS · Kargo |
+| **Pelabuhan Makassar** | Dermaga `#04` · Sulsel | `ID-UPG04` | `#9004` | `CH 18` | 2 Crane STS · Penumpang |
+| **Pelabuhan Bitung** | Dermaga `#05` · Sulut | `ID-BIT05` | `#9005` | `CH 19` | 2 Crane STS · Hub Timur |
 
 ---
 
 ## Kontrol
 
-- **PC / Laptop**: `W`/`S` atau `↑`/`↓` Gas Mesin · `A`/`D` atau `←`/`→` Kemudi · `Q`/`E` Pendorong Haluan · `F`/`G` Pendorong Buritan · `X` / `Spasi` Stop · tahan `H` Klakson Kapal.
-- **Ponsel / Tablet (Lanskap)**: sentuh dan seret roda kemudi, tuas gas, slider pendorong haluan/buritan, tombol klakson tahan, dan menu dropdown `Saran ▾` di kanan panel HT.
+| Input | Fungsi |
+| :--- | :--- |
+| `W / S` atau Tuas Gas | Maju / berhenti / mundur |
+| `A / D` atau Kemudi | Belok kiri / kanan |
+| `Q / E` · `F / G` | Bow Thruster & Stern Thruster |
+| Klik `#01`–`#05` di Radar | Tarik rute putus-putus & aktifkan penghindaran kanan SOLAS |
+| Tombol `HT` | Radio HT VHF Maritim, izin sandar, dan monitoring `CH 16` |
+| Tombol Klakson | Tahan untuk bunyikan klakson kapal (fade-out halus saat dilepas) |
 
 ---
 
-## Menjalankan & Menguji Secara Lokal
+## Pengujian & Build
 
 ```bash
 npm install
-npm run dev
+npx tsx --test src/**/*.test.ts src/**/**/*.test.ts   # 39 unit tests
+npm run typecheck
+npm run build
 ```
-
-Pengujian algoritma otomatis (**30 unit tests**):
-
-```bash
-npx tsx --test \
-  src/config/oceanConfig.test.ts \
-  src/game/shipPhysicsCore.test.ts \
-  src/game/aiHelmController.test.ts \
-  src/game/collisionWarning.test.ts \
-  src/utils/hornEnvelope.test.ts \
-  src/utils/radioAssist.test.ts \
-  src/utils/radioSync.test.ts
-```
-
-Pemeriksaan tipe dan build produksi:
-
-```bash
-npm run typecheck && npm run build
-```
-
-*(Opsional TTS lokal)*: Jalankan `python scripts/tts_server.py`, lalu buka aplikasi dengan `?localtts=1` untuk mengaktifkan suara neural Microsoft Edge `id-ID-ArdiNeural`.
 
 ---
 
 ## Kredit Model 3D
 
-- **Container Ship** oleh [RM02](https://sketchfab.com/RM02) — CC-BY-4.0
-- **USS Enterprise (CVN-65)** oleh [Muhamad Mirza Arrafi](https://sketchfab.com/nazidefenseforceofficial) — CC-BY-4.0
+- `container_ship.glb` & `uss_enterprise.glb` — **Sketchfab** (CC-BY).
+- `harbor_tugboat.glb`, `indonesian_ferry.glb`, `oil_tanker.glb`, `lng_tanker.glb`, `lighthouse.glb` — **Mint.gg Free 3D Models** (CC0 Public Domain).
+- Suara Neural Bahasa Indonesia — **`msedge-tts`** (`id-ID-ArdiNeural` & `id-ID-GadisNeural`).
+
+---
 
 ## Lisensi
 
-Dirilis di bawah **MIT License** — lihat berkas [LICENSE](LICENSE).
+Dirilis di bawah **MIT License**. Lihat berkas [LICENSE](./LICENSE).

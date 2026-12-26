@@ -7,6 +7,7 @@ import { GAME_CONFIG } from '../config/gameConfig';
 import { AiCarrierShip } from './AiCarrierShip';
 import { AiTrafficFleet } from './AiTrafficFleet';
 import { ContainerShip } from './ContainerShip';
+import { IndonesianPorts } from './IndonesianPorts';
 import { InfiniteOcean } from './InfiniteOcean';
 import { ShipCameraRig } from './ShipCameraRig';
 import { WakeTrail } from './WakeTrail';
@@ -101,6 +102,7 @@ export function GameCanvas() {
           <ContainerShip shipRef={shipRef} />
           <AiCarrierShip playerShipRef={shipRef} />
           <AiTrafficFleet playerShipRef={shipRef} />
+          <IndonesianPorts />
         </Suspense>
         <ShipCameraRig shipRef={shipRef} />
       </Canvas>

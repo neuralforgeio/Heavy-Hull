@@ -11,6 +11,9 @@ export interface HullDamageMark {
 }
 
 export interface LiveShipPhysics {
+  id: string;
+  name: string;
+  imoNumber: string;
   x: number;
   z: number;
   vx: number;
@@ -37,8 +40,18 @@ export interface LiveShipPhysics {
   marks: HullDamageMark[];
 }
 
-function createDefaultBody(halfLen: number, halfBeam: number, mass: number): LiveShipPhysics {
+function createDefaultBody(
+  id: string,
+  name: string,
+  imoNumber: string,
+  halfLen: number,
+  halfBeam: number,
+  mass: number
+): LiveShipPhysics {
   return {
+    id,
+    name,
+    imoNumber,
     x: 0,
     z: 0,
     vx: 0,
@@ -67,16 +80,24 @@ function createDefaultBody(halfLen: number, halfBeam: number, mass: number): Liv
 }
 
 /**
- * Jembatan fisika real-time antar kapal (zero React re-render overhead):
- * - Dipakai oleh ContainerShip, AiCarrierShip, AiTrafficFleet, InfiniteOcean, dan useShipAudio.
+ * Jembatan fisika real-time antar SEMUA kapal (zero React re-render overhead):
+ * - Dipakai oleh ContainerShip, AiCarrierShip, AiTrafficFleet, collisionSolver,
+ *   InfiniteOcean, dan useShipAudio.
  */
-const defaultAi = createDefaultBody(29, 7.6, 90000);
+const defaultAi = createDefaultBody('ai-uss', 'AI-USS', '9652404', 29, 7.6, 90000);
 defaultAi.x = 240;
 defaultAi.z = 180;
 defaultAi.heading = Math.PI * 0.55;
 
 const defaultFleet: LiveShipPhysics[] = TRAFFIC_CONTAINER_FLEET.map((cfg) => {
-  const b = createDefaultBody(cfg.targetLength * 0.46, cfg.halfBeam, cfg.massTonnes);
+  const b = createDefaultBody(
+    cfg.id,
+    cfg.name,
+    cfg.imoNumber,
+    cfg.targetLength * 0.46,
+    cfg.halfBeam,
+    cfg.massTonnes
+  );
   b.x = cfg.spawnOffsetX;
   b.z = cfg.spawnOffsetZ;
   b.heading = cfg.initialHeadingRad;
@@ -84,10 +105,10 @@ const defaultFleet: LiveShipPhysics[] = TRAFFIC_CONTAINER_FLEET.map((cfg) => {
 });
 
 export const shipPhysicsBridge = {
-  player: createDefaultBody(22, 4.1, 65000),
+  player: createDefaultBody('player', 'Container Voyage', '9401013', 22, 4.1, 65000),
   ai: defaultAi,
   fleet: defaultFleet,
-  spawnGraceTimer: 2.2,
+  spawnGraceTimer: 2.6,
   aiHornActive: false,
   aiHornDistance: 240,
   aiAssisting: false,
@@ -95,12 +116,16 @@ export const shipPhysicsBridge = {
   lastContactZ: 0,
   lastContactTimer: 0,
   lastContactSeverity: 0,
+  lastContactVesselA: '',
+  lastContactVesselB: '',
+  maydayFiredIds: new Set<string>(),
 };
 
 export function resetShipBridgeBody(body: LiveShipPhysics) {
-  shipPhysicsBridge.spawnGraceTimer = 2.2;
+  shipPhysicsBridge.spawnGraceTimer = 2.6;
   shipPhysicsBridge.aiHornActive = false;
   shipPhysicsBridge.aiAssisting = false;
+  shipPhysicsBridge.maydayFiredIds.delete(body.id);
   body.swaySpeed = 0;
   body.bowActualThrust = 0;
   body.sternActualThrust = 0;

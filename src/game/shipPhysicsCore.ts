@@ -1,4 +1,4 @@
-import { sampleSeaDepth } from '../config/oceanConfig';
+import { sampleOceanOrbitalVelocity, sampleSeaDepth, sampleSeaState } from '../config/oceanConfig';
 import { SHIP_CONFIG } from '../config/shipConfig';
 
 /**
@@ -178,10 +178,12 @@ export function stepShipPhysics(
   const massScale = 65000 / Math.max(1000, params.massTonnes);
 
   // Kecepatan surge (maju/mundur)
+  const seaState = sampleSeaState(timeSec);
+  const waveSpeedFactor = seaState.speedMultiplier;
   const targetSpeed =
     state.actualThrottle >= 0
-      ? state.actualThrottle * params.maxForwardSpeed * shallowFactor
-      : state.actualThrottle * params.maxReverseSpeed * shallowFactor;
+      ? state.actualThrottle * params.maxForwardSpeed * shallowFactor * waveSpeedFactor
+      : state.actualThrottle * params.maxReverseSpeed * shallowFactor * waveSpeedFactor;
 
   if (Math.abs(targetThrottle) > 0.015) {
     const accelResp = params.speedResponse * Math.pow(massScale, 0.35);
@@ -279,12 +281,20 @@ export function stepShipPhysics(
     Math.abs(state.sternActualThrust) > 0.01;
   const currFactor = hasMotion ? 1.0 : 0.35;
 
-  const vx = fwdX * state.speed + portX * state.swaySpeed + currVx * currFactor;
-  const vz = fwdZ * state.speed + portZ * state.swaySpeed + currVz * currFactor;
+  const orbital = sampleOceanOrbitalVelocity(state.x, state.z, timeSec);
+  const orbitalGain = env.windSpeedMs > 0.05 || env.currentSpeedUnits > 0.02 ? 0.18 : 0.0;
+  const vx = fwdX * state.speed + portX * state.swaySpeed + currVx * currFactor + orbital.vx * orbitalGain;
+  const vz = fwdZ * state.speed + portZ * state.swaySpeed + currVz * currFactor + orbital.vz * orbitalGain;
 
   const pivotDrift = -dHeading * params.pivotOffsetAhead;
   state.x += vx * dt + portX * pivotDrift;
   state.z += vz * dt + portZ * pivotDrift;
+  // Batas peta laut 500 km x 500 km (±250 km = ±62.500 unit dunia)
+  const WORLD_HALF_LIMIT = 62500;
+  if (state.x > WORLD_HALF_LIMIT) { state.x = WORLD_HALF_LIMIT; state.speed *= 0.85; }
+  if (state.x < -WORLD_HALF_LIMIT) { state.x = -WORLD_HALF_LIMIT; state.speed *= 0.85; }
+  if (state.z > WORLD_HALF_LIMIT) { state.z = WORLD_HALF_LIMIT; state.speed *= 0.85; }
+  if (state.z < -WORLD_HALF_LIMIT) { state.z = -WORLD_HALF_LIMIT; state.speed *= 0.85; }
 
   const rawTurnRollRad = clampNum(
     centrifugalAccel * params.rollPerCentrifugalAccel,

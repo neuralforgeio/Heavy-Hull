@@ -72,6 +72,7 @@ export const SHIP_CONFIG = {
 
 export const AI_SHIP_CONFIG = {
   name: 'AI-USS',
+  imoNumber: '9652404',
   htNumber: '2406',
   modelPath: '/models/uss_enterprise.glb',
   massTonnes: 90000,
