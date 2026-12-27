@@ -45,6 +45,63 @@ function sanitizeProsody(value: string | undefined, fallback: string): string {
   return /^[+-]?\d{1,2}(Hz|%)$/.test(value) ? value : fallback;
 }
 
+function sanitizeSpeechText(raw: string): string {
+  return raw
+    .replace(/[<>&"'`]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 700);
+}
+
+async function synthesizeOnce(
+  text: string,
+  voice: 'id-ID-ArdiNeural' | 'id-ID-GadisNeural',
+  pitch: string,
+  rate: string
+): Promise<Buffer> {
+  const tts = new MsEdgeTTS();
+  const chunks: Buffer[] = [];
+  try {
+    await tts.setMetadata(voice, OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
+    const { audioStream } = tts.toStream(text, { pitch, rate });
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        if (chunks.length > 0 && Buffer.concat(chunks).byteLength > 2048) {
+          resolve();
+        } else {
+          reject(new Error('TTS timeout'));
+        }
+      }, 9500);
+      audioStream.on('data', (c: Buffer) => chunks.push(c));
+      audioStream.on('end', () => {
+        clearTimeout(timer);
+        resolve();
+      });
+      audioStream.on('error', (err: Error) => {
+        clearTimeout(timer);
+        // Jika Edge menutup WebSocket setelah hampir seluruh MP3 diterima, tetap gunakan audio itu.
+        const total = Buffer.concat(chunks).byteLength;
+        if (total >= 3072 && String(err?.message || '').includes('turn.end')) {
+          resolve();
+        } else {
+          reject(err);
+        }
+      });
+    });
+    const mp3 = Buffer.concat(chunks);
+    if (mp3.byteLength < 512) {
+      throw new Error('Audio output too small');
+    }
+    return mp3;
+  } finally {
+    try {
+      tts.close();
+    } catch {
+      // ignore close errors
+    }
+  }
+}
+
 export default async function handler(req: IncomingMessage, res: ServerResponse) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
@@ -65,7 +122,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
 
   try {
     const body = await readJsonBody(req);
-    const text = String(body.text ?? '').trim().slice(0, 720);
+    const text = sanitizeSpeechText(String(body.text ?? ''));
     if (!text) {
       res.statusCode = 400;
       res.setHeader('Content-Type', 'application/json');
@@ -83,30 +140,22 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     const pitch = sanitizeProsody(body.pitch, defaultPitch);
     const rate = sanitizeProsody(body.rate, defaultRate);
 
-    const tts = new MsEdgeTTS();
-    await tts.setMetadata(voice, OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
+    let lastErr: unknown = null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const mp3 = await synthesizeOnce(text, voice, pitch, rate);
+        res.statusCode = 200;
+        res.setHeader('Content-Type', 'audio/mpeg');
+        res.setHeader('Cache-Control', 'public, max-age=3600');
+        res.end(mp3);
+        return;
+      } catch (err) {
+        lastErr = err;
+        await new Promise((r) => setTimeout(r, 180 * (attempt + 1)));
+      }
+    }
 
-    const { audioStream } = tts.toStream(text, { pitch, rate });
-    const chunks: Buffer[] = [];
-
-    await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error('TTS timeout')), 12000);
-      audioStream.on('data', (c: Buffer) => chunks.push(c));
-      audioStream.on('end', () => {
-        clearTimeout(timer);
-        resolve();
-      });
-      audioStream.on('error', (err: Error) => {
-        clearTimeout(timer);
-        reject(err);
-      });
-    });
-
-    const mp3 = Buffer.concat(chunks);
-    res.statusCode = 200;
-    res.setHeader('Content-Type', 'audio/mpeg');
-    res.setHeader('Cache-Control', 'public, max-age=3600');
-    res.end(mp3);
+    throw lastErr ?? new Error('TTS gagal setelah 3 percobaan');
   } catch (err) {
     res.statusCode = 502;
     res.setHeader('Content-Type', 'application/json');
