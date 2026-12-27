@@ -165,8 +165,9 @@ export function stepShipPhysics(
 
   const bowCmd = clampNum(input.bowThrustTarget, -1, 1) * sinkPower;
   const sternCmd = clampNum(input.sternThrustTarget, -1, 1) * sinkPower;
-  state.bowActualThrust = lerpNum(state.bowActualThrust, bowCmd, dt * params.thrusterSpoolRate);
-  state.sternActualThrust = lerpNum(state.sternActualThrust, sternCmd, dt * params.thrusterSpoolRate);
+  const thrustAlpha = 1 - Math.exp(-params.thrusterSpoolRate * dt);
+  state.bowActualThrust = lerpNum(state.bowActualThrust, bowCmd, thrustAlpha);
+  state.sternActualThrust = lerpNum(state.sternActualThrust, sternCmd, thrustAlpha);
   if (Math.abs(bowCmd) < 0.001 && Math.abs(state.bowActualThrust) < 0.004) state.bowActualThrust = 0;
   if (Math.abs(sternCmd) < 0.001 && Math.abs(state.sternActualThrust) < 0.004) state.sternActualThrust = 0;
 
@@ -187,9 +188,10 @@ export function stepShipPhysics(
 
   if (Math.abs(targetThrottle) > 0.015) {
     const accelResp = params.speedResponse * Math.pow(massScale, 0.35);
-    state.speed = lerpNum(state.speed, targetSpeed, dt * accelResp);
+    const speedAlpha = 1 - Math.exp(-accelResp * dt);
+    state.speed = lerpNum(state.speed, targetSpeed, speedAlpha);
   } else {
-    const dragFactor = Math.max(0, 1 - params.waterDrag * Math.pow(massScale, 0.25) * dt);
+    const dragFactor = Math.exp(-params.waterDrag * Math.pow(massScale, 0.25) * dt);
     state.speed *= dragFactor;
     if (Math.abs(state.speed) < 0.025) state.speed = 0;
   }
@@ -282,7 +284,7 @@ export function stepShipPhysics(
   const currFactor = hasMotion ? 1.0 : 0.35;
 
   const orbital = sampleOceanOrbitalVelocity(state.x, state.z, timeSec);
-  const orbitalGain = env.windSpeedMs > 0.05 || env.currentSpeedUnits > 0.02 ? 0.18 : 0.0;
+  const orbitalGain = env.windSpeedMs > 0.05 || env.currentSpeedUnits > 0.02 ? 0.085 : 0.0;
   const vx = fwdX * state.speed + portX * state.swaySpeed + currVx * currFactor + orbital.vx * orbitalGain;
   const vz = fwdZ * state.speed + portZ * state.swaySpeed + currVz * currFactor + orbital.vz * orbitalGain;
 

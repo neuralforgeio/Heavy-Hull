@@ -15,7 +15,7 @@ export const SHIP_CONFIG = {
     maxReverseSpeed: 5.5,
     /** Ramp throttle & respons kecepatan diperlambat agar terasa berat saat mulai jalan. */
     throttleRampRate: 0.44,
-    speedResponse: 0.14,
+    speedResponse: 0.24,
     /** Hambatan air alami rendah sehingga kapal besar meluncur jauh saat STOP (X / Space). */
     waterDrag: 0.095,
     /** Dinamika daun kemudi & roda kemudi. */
@@ -28,7 +28,7 @@ export const SHIP_CONFIG = {
      * - Saat kecepatan 0 dan mesin mati (0%), torsi kemudi = 0 sehingga kapal tidak bisa berbelok.
      */
     yawInertia: 38.0,
-    rudderTorque: 0.24,
+    rudderTorque: 0.34,
     propWashFactor: 0.65,
     yawLinearDamping: 8.5,
     yawQuadDamping: 16.0,
@@ -54,16 +54,16 @@ export const SHIP_CONFIG = {
     maxTurnRollRad: 0.085, // ~4.9° maks dari belok
     /** Daya apung 6-titik (spring-damper berat & stabil). */
     buoyancy: {
-      heaveStiffness: 14.0,
-      heaveDamping: 5.2,
-      pitchStiffness: 12.0,
-      pitchDamping: 5.0,
-      rollStiffness: 10.5,
-      rollDamping: 4.8,
-      heaveScale: 0.85,
-      pitchScale: 0.95,
-      rollScale: 0.82,
-      maxPitchRad: 0.14,
+      heaveStiffness: 9.2,
+      heaveDamping: 5.8,
+      pitchStiffness: 8.2,
+      pitchDamping: 5.6,
+      rollStiffness: 7.4,
+      rollDamping: 5.4,
+      heaveScale: 0.88,
+      pitchScale: 0.92,
+      rollScale: 0.78,
+      maxPitchRad: 0.15,
       maxRollRad: 0.14,
     },
   },

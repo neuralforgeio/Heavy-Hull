@@ -56,3 +56,18 @@ test('sampleSeaState lebih sering sedang ke tinggi dibanding datar', () => {
   }
   assert.ok(calm / total < 0.30, `Laut datar terlalu sering: ${calm}/${total}`);
 });
+
+test('Gerstner waves avoid Nyquist aliasing and self-intersection at peak waveScale', () => {
+  const cellSize = 2000 / 240; // ~8.33u grid cell
+  const nyquistMinWavelength = cellSize * 2.5;
+  for (const w of OCEAN_WAVES) {
+    const wavelength = (Math.PI * 2) / w.frequency;
+    assert.ok(
+      wavelength >= nyquistMinWavelength,
+      `Wave wavelength ${wavelength.toFixed(1)}u is below safe Nyquist ${nyquistMinWavelength.toFixed(1)}u`
+    );
+  }
+  const peakScale = sampleSeaState(10).waveScale;
+  const maxSteepSum = OCEAN_WAVES.reduce((acc, w) => acc + w.frequency * w.steepness * Math.max(peakScale, 1.62), 0);
+  assert.ok(maxSteepSum < 0.75, `k*Q*A sum too steep: ${maxSteepSum}`);
+});

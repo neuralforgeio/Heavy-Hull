@@ -1,3 +1,12 @@
+## [0.6.1] - 2026-12-27
+### Diperbaiki
+- **Radio HT (`pointer-events: auto` + Minimize + Ganti Saluran + Non-Blocking Dial)**: Menambahkan `pointer-events: auto` pada `.ht-panel` sehingga seluruh tombol (Hubungi, Tutup, Daftar, Saran 30, Suara) dan scroll chat maupun daftar stasiun kembali berfungsi normal di HP & laptop. Menambahkan tombol **Minimize (`_`)** ke pil mengambang, dropdown **Ganti Saluran** langsung di toolbar chat, koneksi kanal instan tanpa menunggu TTS, serta `try/finally` agar giliran bicara tidak pernah macet.
+- **Audio Neural Indonesia HT**: Memperkuat pembukaan kunci `AudioContext` (silent buffer 1-sample sinkron pada sentuhan pertama), cache MP3 sementara, timeout cold-start `11s`, dan notifikasi status suara di header bila jaringan sibuk atau autoplay tertahan.
+- **Peta Laut Lebar (`SeaChartModal`)**: Menambahkan `pointer-events: auto`, tombol **Perbesar / Normal** (~68% ↔ ~94% viewport), dan zoom roda mouse.
+- **Kamera Anjungan (`first_person`)**: Memperbaiki `pointer-events: auto` pada tombol `Anjungan`, memindahkan posisi mata anjungan **KRI Golok (688)** dan 5 kapal GLB ke depan kaca/dek bebas halangan, menyetel `fov: 62` saat mode anjungan, serta mereset `camera.up`.
+- **Gelombang Laut Mulus Bebas Cekungan**: Menghapus `sinkZone` negatif dan `ringWave` tajam pada `InfiniteOcean.tsx`, menyamakan grid laut dengan step vertex (`cell`-snap), dan menurunkan frekuensi vertex di bawah batas Nyquist sehingga ombak sedang–tinggi bergulung mulus tanpa cekungan tajam.
+- **Fisika Kapal Halus**: Mengganti lerp linier dengan smoothing eksponensial independen frame-rate, 2 sub-step daya apung semi-implicit Euler teredam kritis, serta kamera orbit mengikuti kapal lebih mulus.
+
 # Changelog
 
 ## [0.6.0] - 2026-12-26

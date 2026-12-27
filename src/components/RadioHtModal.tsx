@@ -16,7 +16,7 @@ import type { TurnState } from '../utils/radioSync';
 import {
   formatHeadingDigitsId,
   playRadioClick,
-  speakRadioLineSynced,
+  speakRadioLineWithStatus,
   stopRadioSpeech,
   unlockRadioAudio,
 } from '../utils/radioVoice';
@@ -317,11 +317,14 @@ export function RadioHtModal({ open, onClose }: RadioHtModalProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [turnState, setTurnState] = useState<TurnState>('idle');
   const [dialError, setDialError] = useState('');
+  const [voiceNotice, setVoiceNotice] = useState('');
+  const [minimized, setMinimized] = useState(false);
   const [scale, setScale] = useState(1);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const saranRef = useRef<HTMLDivElement>(null);
   const signalRef = useRef<{ cancelled: boolean }>({ cancelled: false });
+  const runIdRef = useRef(0);
   const msgSeqRef = useRef(1);
   const handledIncomingRef = useRef<number | null>(null);
   const handledMaydayRef = useRef<number | null>(null);
@@ -345,18 +348,22 @@ export function RadioHtModal({ open, onClose }: RadioHtModalProps) {
 
   useEffect(() => {
     if (!saranOpen) return;
-    const onPointerDown = (ev: MouseEvent) => {
+    const onPointerDown = (ev: PointerEvent) => {
       if (saranRef.current && !saranRef.current.contains(ev.target as Node)) setSaranOpen(false);
     };
-    document.addEventListener('mousedown', onPointerDown);
-    return () => document.removeEventListener('mousedown', onPointerDown);
+    document.addEventListener('pointerdown', onPointerDown);
+    return () => document.removeEventListener('pointerdown', onPointerDown);
   }, [saranOpen]);
 
   useEffect(() => {
-    if (!open) setSaranOpen(false);
+    if (!open) {
+      setSaranOpen(false);
+      setMinimized(false);
+    }
   }, [open]);
 
   const stopAll = () => {
+    runIdRef.current += 1;
     signalRef.current.cancelled = true;
     signalRef.current = { cancelled: false };
     stopRadioSpeech();
@@ -370,9 +377,10 @@ export function RadioHtModal({ open, onClose }: RadioHtModalProps) {
     sender: 'player' | 'ai',
     fullText: string,
     decision?: RadioMessage['decision'],
-    roleOverride?: 'port' | 'mayday'
+    roleOverride?: 'port' | 'mayday',
+    sigOverride?: { cancelled: boolean }
   ) => {
-    const sig = signalRef.current;
+    const sig = sigOverride ?? signalRef.current;
     if (sig.cancelled) return;
     const msgId = Date.now() + msgSeqRef.current++;
     const label =
@@ -384,12 +392,12 @@ export function RadioHtModal({ open, onClose }: RadioHtModalProps) {
       id: msgId,
       sender,
       senderLabel: label,
-      text: '',
+      text: fullText.slice(0, 12) + (fullText.length > 12 ? '...' : ''),
       time: nowTime(),
       decision,
     });
 
-    await speakRadioLineSynced({
+    const outcome = await speakRadioLineWithStatus({
       displayText: fullText,
       role: roleOverride ?? (vessel.isPort && sender === 'ai' ? 'port' : sender),
       enabled: voiceEnabled,
@@ -397,6 +405,12 @@ export function RadioHtModal({ open, onClose }: RadioHtModalProps) {
       voiceStyle: sender === 'ai' ? vessel.voiceStyle : { voice: 'id-ID-ArdiNeural', pitch: '+1Hz', rate: '-1%' },
       rate: sender === 'ai' ? vessel.voiceProfile.rate : 0.95,
       signal: sig,
+      onStatus: (st, detail) => {
+        if (sig.cancelled) return;
+        if (st === 'loading') setVoiceNotice(detail || 'Menyiapkan suara...');
+        else if (st === 'error') setVoiceNotice(detail || 'Suara gagal — teks aktif');
+        else if (st === 'playing' || st === 'idle') setVoiceNotice('');
+      },
       onTextProgress: (visible) => {
         if (sig.cancelled) return;
         useGameStore.setState((state) => {
@@ -414,6 +428,25 @@ export function RadioHtModal({ open, onClose }: RadioHtModalProps) {
         });
       },
     });
+
+    if (!sig.cancelled) {
+      useGameStore.setState((state) => {
+        const sess = state.radioSessions[vessel.id];
+        if (!sess) return state;
+        return {
+          radioSessions: {
+            ...state.radioSessions,
+            [vessel.id]: {
+              ...sess,
+              messages: sess.messages.map((m) => (m.id === msgId ? { ...m, text: fullText } : m)),
+            },
+          },
+        };
+      });
+      if (!outcome.ok && outcome.reason === 'autoplay') {
+        setVoiceNotice('Sentuh tombol 🔊 untuk izinkan suara');
+      }
+    }
   };
 
   // Alarm Mayday DSC & suara neural otomatis saat ada kapal tenggelam
@@ -422,7 +455,7 @@ export function RadioHtModal({ open, onClose }: RadioHtModalProps) {
     handledMaydayRef.current = maydayAlert.id;
     playRadioClick('mayday');
     if (voiceEnabled) {
-      void speakRadioLineSynced({
+      void speakRadioLineWithStatus({
         displayText: maydayAlert.speechText,
         role: 'mayday',
         enabled: true,
@@ -437,57 +470,94 @@ export function RadioHtModal({ open, onClose }: RadioHtModalProps) {
     if (handledIncomingRef.current === incomingCall.id) return;
     handledIncomingRef.current = incomingCall.id;
     const target = findVesselById(incomingCall.vesselId) ?? RADIO_VESSELS[0];
+    setMinimized(false);
     setActiveVesselId(target.id);
     updateRadioSession(target.id, { channel: target.workingChannel, connected: true });
+    const myRun = ++runIdRef.current;
+    const sig = { cancelled: false };
+    signalRef.current = sig;
     setTurnState('ai_speaking');
     void (async () => {
-      await speakAndTypeLine(target, 'ai', incomingCall.text, 'warning', incomingCall.reason === 'mayday' ? 'mayday' : undefined);
-      setTurnState('idle');
+      try {
+        await speakAndTypeLine(
+          target,
+          'ai',
+          incomingCall.text,
+          'warning',
+          incomingCall.reason === 'mayday' ? 'mayday' : undefined,
+          sig
+        );
+      } finally {
+        if (myRun === runIdRef.current) setTurnState('idle');
+      }
     })();
   }, [open, incomingCall, busy]);
 
   const openVesselChannel = async (vessel: RadioVesselEntry) => {
     unlockRadioAudio();
     stopAll();
+    const myRun = runIdRef.current;
+    const sig = signalRef.current;
     setDialError('');
+    setVoiceNotice('');
     setSaranOpen(false);
+    setMinimized(false);
     setActiveVesselId(vessel.id);
+
     const existing = useGameStore.getState().radioSessions[vessel.id];
+    // Langsung pindahkan saluran seketika (tidak menunggu TTS lambat!)
+    updateRadioSession(vessel.id, { channel: vessel.workingChannel, connected: true });
     if (existing?.connected && existing.messages.length > 0) return;
 
-    updateRadioSession(vessel.id, { channel: 'CH 16', connected: true });
-    setTurnState('player_speaking');
-    const idWord = vessel.isPort ? `Dermaga nomor ${vessel.berthNumber}` : `IMO ${vessel.imoNumber}`;
-    await speakAndTypeLine(vessel, 'player', `${vessel.name} ${idWord}, di sini ${playerSpec.name} di kanal satu enam. Ganti.`);
-    if (signalRef.current.cancelled) return;
-
-    setTurnState('waiting_reply');
-    await new Promise((r) => setTimeout(r, 280));
-    if (signalRef.current.cancelled) return;
-
-    const chNum = vessel.workingChannel.replace('CH ', '');
-    setTurnState('ai_speaking');
-    await speakAndTypeLine(vessel, 'ai', `${playerSpec.name}, di sini ${vessel.name}. Silakan pindah ke kanal ${chNum} frekuensi ${vessel.frequencyMhz} megahertz. Ganti.`);
-    if (signalRef.current.cancelled) return;
-
-    updateRadioSession(vessel.id, { channel: vessel.workingChannel, connected: true });
     appendRadioMessage(vessel.id, {
       id: Date.now() + msgSeqRef.current++,
       sender: 'system',
-      text: `Terhubung ke ${vessel.name} · ${vessel.workingChannel}`,
+      text: `Terhubung ke ${vessel.name} · ${vessel.workingChannel} (${vessel.frequencyMhz} MHz)`,
       time: nowTime(),
     });
-    setTurnState('idle');
+
+    try {
+      setTurnState('player_speaking');
+      const idWord = vessel.isPort ? `Dermaga nomor ${vessel.berthNumber}` : `IMO ${vessel.imoNumber}`;
+      await speakAndTypeLine(
+        vessel,
+        'player',
+        `${vessel.name} ${idWord}, di sini ${playerSpec.name} di kanal satu enam. Ganti.`,
+        undefined,
+        undefined,
+        sig
+      );
+      if (sig.cancelled || myRun !== runIdRef.current) return;
+
+      setTurnState('waiting_reply');
+      await new Promise((r) => setTimeout(r, 220));
+      if (sig.cancelled || myRun !== runIdRef.current) return;
+
+      const chNum = vessel.workingChannel.replace('CH ', '');
+      setTurnState('ai_speaking');
+      await speakAndTypeLine(
+        vessel,
+        'ai',
+        `${playerSpec.name}, di sini ${vessel.name}. Siap di kanal ${chNum} frekuensi ${vessel.frequencyMhz} megahertz. Ganti.`,
+        'accepted',
+        undefined,
+        sig
+      );
+    } finally {
+      if (myRun === runIdRef.current) setTurnState('idle');
+    }
   };
 
   const handleDialSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const match = findVesselByHtNumber(searchQuery);
+    const q = searchQuery.trim();
+    if (!q) return;
+    const match = findVesselByHtNumber(q) ?? filterVesselsByQuery(q)[0];
     if (match) {
       setSearchQuery('');
       void openVesselChannel(match);
-    } else if (searchQuery.trim()) {
-      setDialError(`"${searchQuery.trim()}" tidak ditemukan.`);
+    } else {
+      setDialError(`"${q}" tidak ditemukan.`);
     }
   };
 
@@ -495,46 +565,87 @@ export function RadioHtModal({ open, onClose }: RadioHtModalProps) {
     unlockRadioAudio();
     const text = rawText.trim();
     if (!text || !activeVessel || !canStartSpeaking(turnState, 'player')) return;
+    const myRun = ++runIdRef.current;
+    const sig = { cancelled: false };
+    signalRef.current = sig;
     setSaranOpen(false);
     setInput('');
-    setTurnState('player_speaking');
-    await speakAndTypeLine(activeVessel, 'player', text);
-    if (signalRef.current.cancelled) return;
+    setVoiceNotice('');
 
-    setTurnState('waiting_reply');
-    await new Promise((r) => setTimeout(r, 280));
-    if (signalRef.current.cancelled) return;
+    try {
+      setTurnState('player_speaking');
+      await speakAndTypeLine(activeVessel, 'player', text, undefined, undefined, sig);
+      if (sig.cancelled || myRun !== runIdRef.current) return;
 
-    setTurnState('ai_speaking');
-    if (activeVessel.isMilitary) {
-      const res = buildMilitaryReply(activeVessel, text);
-      if (res.nextOrder) {
-        if (activeVessel.id === 'kri-golok') setKriGolokOrder(res.nextOrder);
-        else setAiOrder(res.nextOrder);
+      setTurnState('waiting_reply');
+      await new Promise((r) => setTimeout(r, 220));
+      if (sig.cancelled || myRun !== runIdRef.current) return;
+
+      setTurnState('ai_speaking');
+      if (activeVessel.isMilitary) {
+        const res = buildMilitaryReply(activeVessel, text);
+        if (res.nextOrder) {
+          if (activeVessel.id === 'kri-golok') setKriGolokOrder(res.nextOrder);
+          else setAiOrder(res.nextOrder);
+        }
+        if (typeof res.enableCloseEscort === 'boolean' && activeVessel.id === 'ai-uss') {
+          setAiCloseEscort(res.enableCloseEscort);
+        }
+        if (incomingCall?.vesselId === activeVessel.id) setIncomingCall(null);
+        await speakAndTypeLine(activeVessel, 'ai', res.reply, res.decision, undefined, sig);
+      } else {
+        const res = buildPortOrShipReply(activeVessel, text);
+        await speakAndTypeLine(activeVessel, 'ai', res.reply, res.decision, undefined, sig);
       }
-      if (typeof res.enableCloseEscort === 'boolean' && activeVessel.id === 'ai-uss') {
-        setAiCloseEscort(res.enableCloseEscort);
-      }
-      if (incomingCall?.vesselId === activeVessel.id) setIncomingCall(null);
-      await speakAndTypeLine(activeVessel, 'ai', res.reply, res.decision);
-    } else {
-      const res = buildPortOrShipReply(activeVessel, text);
-      await speakAndTypeLine(activeVessel, 'ai', res.reply, res.decision);
+    } finally {
+      if (myRun === runIdRef.current) setTurnState('idle');
     }
-    setTurnState('idle');
   };
 
   if (!open) return null;
 
-  const statusBadge = activeVessel
-    ? activeVessel.id === 'ai-uss'
-      ? ORDER_LABELS[aiOrder]
-      : activeVessel.id === 'kri-golok'
-        ? ORDER_LABELS[kriGolokOrder]
-        : activeVessel.isPort
-          ? `Dermaga #${activeVessel.berthNumber}`
-          : activeVessel.roleLabel
-    : `CH 16 · IMO ${playerSpec.imoNumber}`;
+  const statusBadge = voiceNotice
+    ? voiceNotice
+    : activeVessel
+      ? activeVessel.id === 'ai-uss'
+        ? ORDER_LABELS[aiOrder]
+        : activeVessel.id === 'kri-golok'
+          ? ORDER_LABELS[kriGolokOrder]
+          : activeVessel.isPort
+            ? `Dermaga #${activeVessel.berthNumber}`
+            : activeVessel.roleLabel
+      : `CH 16 · IMO ${playerSpec.imoNumber}`;
+
+  if (minimized) {
+    return (
+      <div className="ht-minimized-pill" role="region" aria-label="Radio HT diminimalkan">
+        <span className={`ht-led ${maydayAlert?.active ? 'is-sos' : busy ? 'is-tx' : connected ? 'is-rx' : ''}`} />
+        <button
+          type="button"
+          className="ht-min-restore"
+          onClick={() => {
+            unlockRadioAudio();
+            setMinimized(false);
+          }}
+        >
+          <strong>{activeVessel ? `${activeVessel.name} · ${channel}` : 'Radio HT · CH 16'}</strong>
+          <span>{busy ? 'Sedang bicara...' : 'Ketuk buka'}</span>
+        </button>
+        <button
+          type="button"
+          className="ht-icon-btn"
+          onClick={() => {
+            stopAll();
+            setMinimized(false);
+            onClose();
+          }}
+          aria-label="Tutup Radio HT"
+        >
+          ×
+        </button>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -548,7 +659,7 @@ export function RadioHtModal({ open, onClose }: RadioHtModalProps) {
         <span className={`ht-led ${maydayAlert?.active ? 'is-sos' : busy ? 'is-tx' : connected ? 'is-rx' : ''}`} />
         <div className="ht-head-text">
           <strong>{activeVessel ? `${activeVessel.name} · ${channel}` : 'Radio HT Maritim'}</strong>
-          <span>{statusBadge}</span>
+          <span className={voiceNotice ? 'is-notice' : ''}>{statusBadge}</span>
         </div>
         <div className="ht-head-actions">
           <button
@@ -556,18 +667,40 @@ export function RadioHtModal({ open, onClose }: RadioHtModalProps) {
             className={`ht-icon-btn ${voiceEnabled ? 'is-on' : ''}`}
             onClick={() => {
               unlockRadioAudio();
+              setVoiceNotice('');
               const next = !voiceEnabled;
               setVoiceEnabled(next);
               if (!next) stopRadioSpeech();
               else playRadioClick('start');
             }}
             title={voiceEnabled ? 'Suara Aktif (klik matikan)' : 'Suara Mati (klik nyalakan)'}
+            aria-label={voiceEnabled ? 'Matikan suara HT' : 'Nyalakan suara HT'}
           >
             {voiceEnabled ? '🔊' : '🔇'}
           </button>
-          <button type="button" className="ht-icon-btn" onClick={() => setScale((s) => Math.max(0.75, Number((s - 0.1).toFixed(2))))}>−</button>
-          <button type="button" className="ht-icon-btn" onClick={() => setScale((s) => Math.min(1.15, Number((s + 0.1).toFixed(2))))}>+</button>
-          <button type="button" className="ht-icon-btn" onClick={onClose}>×</button>
+          <button
+            type="button"
+            className="ht-icon-btn"
+            onClick={() => setMinimized(true)}
+            title="Minimalkan Radio HT"
+            aria-label="Minimalkan Radio HT"
+          >
+            _
+          </button>
+          <button type="button" className="ht-icon-btn" onClick={() => setScale((s) => Math.max(0.75, Number((s - 0.1).toFixed(2))))} aria-label="Perkecil HT">−</button>
+          <button type="button" className="ht-icon-btn" onClick={() => setScale((s) => Math.min(1.15, Number((s + 0.1).toFixed(2))))} aria-label="Perbesar HT">+</button>
+          <button
+            type="button"
+            className="ht-icon-btn is-close"
+            onClick={() => {
+              stopAll();
+              onClose();
+            }}
+            title="Tutup Radio HT"
+            aria-label="Tutup Radio HT"
+          >
+            ×
+          </button>
         </div>
       </div>
 
@@ -626,16 +759,30 @@ export function RadioHtModal({ open, onClose }: RadioHtModalProps) {
         <div className="ht-chat">
           <div className="ht-toolbar">
             <div className="ht-toolbar-left">
-              <button type="button" className="ht-btn-sm" onClick={() => { stopAll(); setSaranOpen(false); setActiveVesselId(null); }}>← Daftar</button>
-              <button type="button" className="ht-btn-sm is-danger" onClick={() => { stopAll(); clearRadioSession(activeVessel.id); setActiveVesselId(null); }}>Tutup</button>
+              <button type="button" className="ht-btn-sm" onClick={() => { stopAll(); setSaranOpen(false); setVoiceNotice(''); setActiveVesselId(null); }}>← Daftar</button>
+              <button type="button" className="ht-btn-sm is-danger" onClick={() => { stopAll(); clearRadioSession(activeVessel.id); setVoiceNotice(''); setActiveVesselId(null); }}>Tutup</button>
             </div>
+            <select
+              className="ht-ch-select"
+              aria-label="Ganti saluran kapal atau pelabuhan"
+              value={activeVessel.id}
+              onChange={(e) => {
+                const next = findVesselById(e.target.value);
+                if (next) void openVesselChannel(next);
+              }}
+            >
+              {RADIO_VESSELS.map((v) => (
+                <option key={v.id} value={v.id}>
+                  {v.workingChannel} · {v.name}
+                </option>
+              ))}
+            </select>
             <div className="ht-saran-wrap" ref={saranRef}>
               <button
                 type="button"
                 className={`ht-btn-sm is-accent ${saranOpen ? 'is-open' : ''}`}
                 onClick={() => setSaranOpen((prev) => !prev)}
-                disabled={busy}
-              >
+                >
                 Saran (30) {saranOpen ? '▴' : '▾'}
               </button>
               {saranOpen && (

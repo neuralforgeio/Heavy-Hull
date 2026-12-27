@@ -33,14 +33,14 @@ const RAW_WAVES: Array<{
   steepness: number;
   phaseOffset: number;
 }> = [
-  { dx: 0.84, dz: 0.54, amplitude: 0.96, frequency: 0.036, steepness: 0.16, phaseOffset: 0.3 },
-  { dx: -0.48, dz: 0.88, amplitude: 0.64, frequency: 0.052, steepness: 0.13, phaseOffset: 1.7 },
-  { dx: 0.29, dz: -0.96, amplitude: 0.38, frequency: 0.079, steepness: 0.09, phaseOffset: 2.9 },
-  { dx: -0.92, dz: -0.39, amplitude: 0.24, frequency: 0.118, steepness: 0.07, phaseOffset: 0.8 },
-  { dx: 0.64, dz: -0.77, amplitude: 0.14, frequency: 0.175, steepness: 0.05, phaseOffset: 4.1 },
-  { dx: -0.75, dz: 0.66, amplitude: 0.10, frequency: 0.245, steepness: 0.04, phaseOffset: 2.2 },
-  { dx: 0.97, dz: 0.24, amplitude: 0.06, frequency: 0.36, steepness: 0.025, phaseOffset: 5.0 },
-  { dx: -0.18, dz: -0.98, amplitude: 0.04, frequency: 0.49, steepness: 0.02, phaseOffset: 1.1 },
+  { dx: 0.84, dz: 0.54, amplitude: 1.05, frequency: 0.028, steepness: 0.14, phaseOffset: 0.3 },
+  { dx: -0.48, dz: 0.88, amplitude: 0.72, frequency: 0.041, steepness: 0.12, phaseOffset: 1.7 },
+  { dx: 0.29, dz: -0.96, amplitude: 0.46, frequency: 0.058, steepness: 0.085, phaseOffset: 2.9 },
+  { dx: -0.92, dz: -0.39, amplitude: 0.30, frequency: 0.079, steepness: 0.065, phaseOffset: 0.8 },
+  { dx: 0.64, dz: -0.77, amplitude: 0.20, frequency: 0.102, steepness: 0.048, phaseOffset: 4.1 },
+  { dx: -0.75, dz: 0.66, amplitude: 0.14, frequency: 0.126, steepness: 0.036, phaseOffset: 2.2 },
+  { dx: 0.97, dz: 0.24, amplitude: 0.09, frequency: 0.151, steepness: 0.024, phaseOffset: 5.0 },
+  { dx: -0.18, dz: -0.98, amplitude: 0.06, frequency: 0.174, steepness: 0.016, phaseOffset: 1.1 },
 ];
 
 const GRAVITY = 9.81;
@@ -72,8 +72,8 @@ export function sampleSeaState(timeSec: number): SeaStateSnapshot {
     0.31 * Math.sin(timeSec * 0.097 + 2.4) +
     0.17 * Math.cos(timeSec * 0.021 + 4.2);
   // Dominan Gelombang Agak Tinggi → Tinggi (hanya ~12% datar, ~88% sedang/tinggi realistis!)
-  const raw = 1.34 + n * 0.46;
-  const waveScale = Math.max(0.68, Math.min(1.78, raw));
+  const raw = 1.28 + n * 0.38;
+  const waveScale = Math.max(0.72, Math.min(1.62, raw));
   const label: SeaStateLabel =
     waveScale < 0.90 ? 'Datar' : waveScale < 1.28 ? 'Sedang' : 'Tinggi';
   const speedMultiplier = Math.max(0.78, Math.min(1.03, 1.05 - waveScale * 0.16));

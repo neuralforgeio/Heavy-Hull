@@ -42,6 +42,7 @@ export function SeaChartModal() {
   const maydayAlert = useGameStore((s) => s.maydayAlert);
 
   const [zoomKm, setZoomKm] = useState(85);
+  const [isWide, setIsWide] = useState(false);
   const [pan, setPan] = useState({ x: 8000, z: 3200 });
   const dragRef = useRef<{ active: boolean; sx: number; sy: number; px: number; pz: number }>({
     active: false,
@@ -105,7 +106,7 @@ export function SeaChartModal() {
 
   return (
     <div className="seachart-backdrop" onClick={() => setOpen(false)} role="dialog" aria-label="Peta Laut Navigasi SOLAS">
-      <div className="seachart-card" onClick={(e) => e.stopPropagation()}>
+      <div className={`seachart-card ${isWide ? 'is-wide' : ''}`} onClick={(e) => e.stopPropagation()}>
         <header className="seachart-header">
           <div>
             <strong>Peta Laut Nusantara · SOLAS</strong>
@@ -114,6 +115,14 @@ export function SeaChartModal() {
           <div className="seachart-controls">
             <button type="button" onClick={() => setPan({ x: tel.posX, z: tel.posZ })} title="Pusatkan ke kapal Anda">
               Pusat
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsWide((w) => !w)}
+              title={isWide ? 'Kembali ke ukuran normal (~68%)' : 'Perbesar peta ke hampir layar penuh'}
+              aria-label={isWide ? 'Ukuran normal peta' : 'Perbesar peta'}
+            >
+              {isWide ? 'Normal' : 'Perbesar'}
             </button>
             <button type="button" onClick={() => setZoomKm((z) => Math.max(10, Math.round(z * 0.72)))} aria-label="Zoom masuk">
               +
@@ -135,6 +144,14 @@ export function SeaChartModal() {
             onPointerMove={onPointerMove}
             onPointerUp={onPointerUp}
             onPointerLeave={onPointerUp}
+            onWheel={(e) => {
+              e.preventDefault();
+              setZoomKm((z) =>
+                e.deltaY < 0
+                  ? Math.max(10, Math.round(z * 0.86))
+                  : Math.min(180, Math.round(z * 1.16))
+              );
+            }}
           >
             {/* Grid koordinat laut halus */}
             <defs>

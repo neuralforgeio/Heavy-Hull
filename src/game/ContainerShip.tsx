@@ -528,7 +528,7 @@ export function ContainerShip({ shipRef }: ContainerShipProps) {
       targetRpm = Math.max(targetRpm, Math.min(28, Math.abs(uWaterMs) * 4.5));
       rpmMode = 'FLOW';
     }
-    p.smoothedRpm = THREE.MathUtils.lerp(p.smoothedRpm, targetRpm, Math.min(1, dt * 1.4));
+    p.smoothedRpm = THREE.MathUtils.lerp(p.smoothedRpm, targetRpm, 1 - Math.exp(-1.8 * dt));
 
     const propSpinSign = rpmMode === 'REV' ? -1 : 1;
     p.propAngle += (p.smoothedRpm / 185) * propSpinSign * 14.5 * dt;
@@ -566,12 +566,16 @@ export function ContainerShip({ shipRef }: ContainerShipProps) {
     const targetRoll = THREE.MathUtils.clamp(waveRoll + turnRoll + b.listAngle, -buoy.maxRollRad - 0.25, buoy.maxRollRad + 0.25);
     const targetHeave = avgHeight * buoy.heaveScale + SHIP_CONFIG.waterlineOffset - b.sinkDepth;
 
-    p.heaveVel += ((targetHeave - p.heave) * buoy.heaveStiffness - p.heaveVel * buoy.heaveDamping) * dt;
-    p.heave += p.heaveVel * dt;
-    p.pitchVel += ((targetPitch - p.pitch) * buoy.pitchStiffness - p.pitchVel * buoy.pitchDamping) * dt;
-    p.pitch += p.pitchVel * dt;
-    p.rollVel += ((targetRoll - p.roll) * buoy.rollStiffness - p.rollVel * buoy.rollDamping) * dt;
-    p.roll += p.rollVel * dt;
+    // 2 sub-langkah semi-implicit Euler agar gerak naik-turun & oleng kapal super mulus tanpa getaran
+    const subDt = dt * 0.5;
+    for (let sIdx = 0; sIdx < 2; sIdx++) {
+      p.heaveVel += ((targetHeave - p.heave) * buoy.heaveStiffness - p.heaveVel * buoy.heaveDamping) * subDt;
+      p.heave += p.heaveVel * subDt;
+      p.pitchVel += ((targetPitch - p.pitch) * buoy.pitchStiffness - p.pitchVel * buoy.pitchDamping) * subDt;
+      p.pitch += p.pitchVel * subDt;
+      p.rollVel += ((targetRoll - p.roll) * buoy.rollStiffness - p.rollVel * buoy.rollDamping) * subDt;
+      p.roll += p.rollVel * subDt;
+    }
 
     ship.position.y = p.heave;
     ship.rotation.order = 'YXZ';

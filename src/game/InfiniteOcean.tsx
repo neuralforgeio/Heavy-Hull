@@ -92,27 +92,25 @@ const COMMON_GLSL = /* glsl */ `
     float ed = length(q);
     float speedMag = clamp(abs(hull.w) / 14.0, 0.0, 1.25);
 
-    float sinkZone = exp(-ed * ed * 2.9) * -0.44;
-    float ringWave = sin((ed - 1.0) * 9.2 - t * (3.1 + speedMag * 3.6))
-      * exp(-abs(ed - 1.16) * 2.0)
-      * (0.14 + speedMag * 0.34);
+    // Bebas cekungan (sinkZone negatif dihapus!) — hanya riak haluan lembut + busa V Kelvin yang halus!
+    float bowZ = localZ - dims.x * 0.86;
+    float bowMound = exp(-(bowZ * bowZ) / (dims.y * 9.5) - (localX * localX) / (dims.y * 7.8))
+      * speedMag * 0.24;
 
-    float bowZ = localZ - dims.x * 0.84;
-    float bowMound = exp(-(bowZ * bowZ) / (dims.y * 3.6) - (localX * localX) / (dims.y * 3.1))
-      * speedMag * 0.72;
-
+    float wakeRidge = 0.0;
     float kelvinFoam = 0.0;
-    float behindBow = dims.x * 0.75 - localZ;
-    if (behindBow > 0.0 && behindBow < dims.x * 3.0) {
-      float wakeSpread = dims.y * 0.82 + behindBow * 0.31;
+    float behindBow = dims.x * 0.78 - localZ;
+    if (behindBow > 0.0 && behindBow < dims.x * 3.4) {
+      float wakeSpread = dims.y * 0.84 + behindBow * 0.30;
       float edgeDist = abs(abs(localX) - wakeSpread);
-      float arm = exp(-(edgeDist * edgeDist) / 4.2) * exp(-behindBow / (dims.x * 1.85));
-      kelvinFoam = arm * speedMag * 0.82;
+      float arm = exp(-(edgeDist * edgeDist) / 5.4) * exp(-behindBow / (dims.x * 2.0));
+      kelvinFoam = arm * speedMag * 0.88;
+      wakeRidge = arm * speedMag * 0.08;
     }
 
-    float waterlineFoam = exp(-pow(ed - 1.01, 2.0) * 16.0) * (0.28 + speedMag * 0.56);
-    float foamMask = clamp(waterlineFoam + bowMound * 0.52 + kelvinFoam, 0.0, 1.0);
-    return vec2(sinkZone + ringWave + bowMound, foamMask);
+    float waterlineFoam = exp(-pow(ed - 1.04, 2.0) * 10.5) * (0.24 + speedMag * 0.52);
+    float foamMask = clamp(waterlineFoam + bowMound * 1.1 + kelvinFoam, 0.0, 1.0);
+    return vec2(bowMound + wakeRidge, foamMask);
   }
 `;
 
@@ -303,7 +301,7 @@ const FRAGMENT_SHADER = /* glsl */ `
     bodyColor = mix(bodyColor, uDeepTint, smoothstep(0.40, 1.0, depthNorm));
 
     float troughShade = smoothstep(-2.2, 1.6, vWaveHeight);
-    bodyColor *= mix(0.64, 1.14, troughShade);
+    bodyColor *= mix(0.76, 1.12, troughShade);
 
     // 2. Subsurface Scattering (SSS) toska-zamrud pada puncak gelombang
     float sssAngle = pow(clamp(dot(viewDir, -sunDir + normal * 0.45), 0.0, 1.0), 3.0);
@@ -354,7 +352,7 @@ export function InfiniteOcean({ shipRef }: InfiniteOceanProps) {
   const meshRef = useRef<THREE.Mesh>(null);
   const oceanQuality = useGameStore((s) => s.oceanQuality);
   const isUltra = oceanQuality === 'ultra';
-  const segments = isUltra ? 220 : 140;
+  const segments = isUltra ? 240 : 168;
 
   const uniforms = useMemo(
     () => ({
@@ -430,8 +428,9 @@ export function InfiniteOcean({ shipRef }: InfiniteOceanProps) {
     }
 
     if (meshRef.current && shipRef.current) {
-      meshRef.current.position.x = shipRef.current.position.x;
-      meshRef.current.position.z = shipRef.current.position.z;
+      const cell = GAME_CONFIG.ocean.size / segments;
+      meshRef.current.position.x = Math.round(shipRef.current.position.x / cell) * cell;
+      meshRef.current.position.z = Math.round(shipRef.current.position.z / cell) * cell;
     }
   });
 

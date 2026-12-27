@@ -73,7 +73,8 @@ export function ShipCameraRig({ shipRef }: ShipCameraRigProps) {
     };
   }, [gl]);
 
-  useFrame(() => {
+  useFrame((_state, rawDelta) => {
+    const dt = Math.min(rawDelta, 0.05);
     const ship = shipRef.current;
     if (!ship) return;
     const gs = useGameStore.getState();
@@ -88,13 +89,18 @@ export function ShipCameraRig({ shipRef }: ShipCameraRigProps) {
         fpYawOffset.current = 0;
         fpPitchOffset.current = -0.05;
         prevModeRef.current = 'first_person';
+        if ((camera as THREE.PerspectiveCamera).isPerspectiveCamera) {
+          const pc = camera as THREE.PerspectiveCamera;
+          pc.fov = 62;
+          pc.updateProjectionMatrix();
+        }
       }
       ship.updateMatrixWorld(true);
       tempEye.current.set(spec.bridgeEyeLocal[0], spec.bridgeEyeLocal[1], spec.bridgeEyeLocal[2]);
       ship.localToWorld(tempEye.current);
 
       const lookYaw = fpYawOffset.current;
-      const dist = 48;
+      const dist = 56;
       tempLook.current.set(
         spec.bridgeEyeLocal[0] + Math.sin(lookYaw) * dist,
         spec.bridgeEyeLocal[1] + Math.sin(fpPitchOffset.current) * dist,
@@ -102,6 +108,7 @@ export function ShipCameraRig({ shipRef }: ShipCameraRigProps) {
       );
       ship.localToWorld(tempLook.current);
 
+      camera.up.set(0, 1, 0);
       camera.position.copy(tempEye.current);
       camera.lookAt(tempLook.current);
       prevShipPos.current.set(ship.position.x, ship.position.y, ship.position.z);
@@ -115,6 +122,12 @@ export function ShipCameraRig({ shipRef }: ShipCameraRigProps) {
 
     if (!initialized.current || prevModeRef.current === 'first_person') {
       prevModeRef.current = 'third_person';
+      if ((camera as THREE.PerspectiveCamera).isPerspectiveCamera) {
+        const pc = camera as THREE.PerspectiveCamera;
+        pc.fov = GAME_CONFIG.camera.fov;
+        pc.updateProjectionMatrix();
+      }
+      camera.up.set(0, 1, 0);
       prevShipPos.current.set(ship.position.x, ship.position.y, ship.position.z);
       prevScreenRef.current = screen;
       const startOffsetX = isMenu ? -10 : 0;
@@ -138,23 +151,25 @@ export function ShipCameraRig({ shipRef }: ShipCameraRigProps) {
       const desiredTargetX = isMenu ? ship.position.x - 10 : ship.position.x;
       const desiredTargetZ = ship.position.z;
       const desiredTargetY = isMenu ? targetY + 1.4 : targetY;
-      const centerLerp = prevScreenRef.current === 'menu' && !isMenu ? 0.35 : 0.18;
+      const kCenter = prevScreenRef.current === 'menu' && !isMenu ? 6.5 : 8.0;
+      const centerAlpha = 1 - Math.exp(-kCenter * dt);
       const shiftX = desiredTargetX - controls.target.x;
       const shiftZ = desiredTargetZ - controls.target.z;
-      if (Math.abs(shiftX) > 0.005 || Math.abs(shiftZ) > 0.005) {
-        controls.target.x += shiftX * centerLerp;
-        controls.target.z += shiftZ * centerLerp;
-        camera.position.x += shiftX * centerLerp;
-        camera.position.z += shiftZ * centerLerp;
+      if (Math.abs(shiftX) > 0.003 || Math.abs(shiftZ) > 0.003) {
+        controls.target.x += shiftX * centerAlpha;
+        controls.target.z += shiftZ * centerAlpha;
+        camera.position.x += shiftX * centerAlpha;
+        camera.position.z += shiftZ * centerAlpha;
       } else {
         controls.target.x = desiredTargetX;
         controls.target.z = desiredTargetZ;
       }
-      controls.target.y = THREE.MathUtils.lerp(
-        controls.target.y,
-        desiredTargetY,
-        GAME_CONFIG.camera.followLerp
-      );
+      const prevTargetY = controls.target.y;
+      const yAlpha = 1 - Math.exp(-5.5 * dt);
+      const nextTargetY = THREE.MathUtils.lerp(prevTargetY, desiredTargetY, yAlpha);
+      const dyTarget = nextTargetY - prevTargetY;
+      controls.target.y = nextTargetY;
+      camera.position.y += dyTarget * 0.65;
       prevScreenRef.current = screen;
       prevShipPos.current.set(ship.position.x, ship.position.y, ship.position.z);
       controls.update();

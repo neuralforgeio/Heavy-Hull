@@ -9,6 +9,10 @@ export { formatHeadingDigitsId, cleanTextForSpeech };
 
 const API_TTS_URL = '/api/tts';
 
+export type SpeechOutcome =
+  | { ok: true }
+  | { ok: false; reason: 'muted' | 'cancelled' | 'network' | 'autoplay' };
+
 export interface SpeakOptions {
   displayText: string;
   role: 'player' | 'ai' | 'port' | 'mayday';
@@ -23,6 +27,7 @@ export interface SpeakOptions {
   };
   preferredVoiceName?: string | null;
   onTextProgress?: (visibleText: string) => void;
+  onStatus?: (status: 'loading' | 'playing' | 'error' | 'idle', detail?: string) => void;
   signal?: { cancelled: boolean };
 }
 
@@ -32,6 +37,7 @@ let currentAudio: HTMLAudioElement | null = null;
 let currentRaf: number | null = null;
 let activeCancelResolve: (() => void) | null = null;
 let unlockedListenersAdded = false;
+let silentBufferPlayed = false;
 
 function getRadioCtx(): AudioContext | null {
   if (typeof window === 'undefined') return null;
@@ -47,11 +53,28 @@ function getRadioCtx(): AudioContext | null {
   return radioCtx;
 }
 
-/** Buka kunci AudioContext begitu ada sentuhan/klik pertama di HP maupun laptop */
+/**
+ * Buka kunci AudioContext & jalur audio HTML secara sinkron pada sentuhan/klik pertama
+ * di Android Chrome, iOS Safari, maupun desktop agar suara HT langsung terdengar!
+ */
 export function unlockRadioAudio() {
   const ctx = getRadioCtx();
-  if (ctx && ctx.state === 'suspended') {
-    void ctx.resume().catch(() => {});
+  if (ctx) {
+    if (ctx.state === 'suspended') {
+      void ctx.resume().catch(() => {});
+    }
+    if (!silentBufferPlayed) {
+      try {
+        const silent = ctx.createBuffer(1, 1, 22050);
+        const src = ctx.createBufferSource();
+        src.buffer = silent;
+        src.connect(ctx.destination);
+        src.start(0);
+        silentBufferPlayed = true;
+      } catch {
+        // retry on next gesture
+      }
+    }
   }
   if (typeof window !== 'undefined' && !unlockedListenersAdded) {
     unlockedListenersAdded = true;
@@ -59,6 +82,18 @@ export function unlockRadioAudio() {
       const c = getRadioCtx();
       if (c && c.state === 'suspended') {
         void c.resume().catch(() => {});
+      }
+      if (c && !silentBufferPlayed) {
+        try {
+          const silent = c.createBuffer(1, 1, 22050);
+          const src = c.createBufferSource();
+          src.buffer = silent;
+          src.connect(c.destination);
+          src.start(0);
+          silentBufferPlayed = true;
+        } catch {
+          // ignore
+        }
       }
     };
     window.addEventListener('pointerdown', kick, { passive: true });
@@ -152,36 +187,54 @@ export function hasBrowserIndonesianVoice(): boolean {
   return true;
 }
 
+const ttsCache = new Map<string, ArrayBuffer>();
+
 async function fetchTtsArrayBuffer(
   spokenText: string,
   role: 'player' | 'ai' | 'port' | 'mayday',
   voiceStyle?: SpeakOptions['voiceStyle']
 ): Promise<ArrayBuffer | null> {
-  for (let attempt = 0; attempt < 2; attempt++) {
+  const voice = voiceStyle?.voice ?? 'id-ID-ArdiNeural';
+  const cacheKey = `${voice}|${role}|${voiceStyle?.pitch ?? ''}|${voiceStyle?.rate ?? ''}|${spokenText}`;
+  const cached = ttsCache.get(cacheKey);
+  if (cached && cached.byteLength > 256) {
+    return cached.slice(0);
+  }
+
+  const timeouts = [11000, 7500];
+  for (let attempt = 0; attempt < timeouts.length; attempt++) {
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), timeouts[attempt]);
     try {
-      const controller = new AbortController();
-      const timeout = window.setTimeout(() => controller.abort(), 8000);
       const res = await fetch(API_TTS_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           text: spokenText,
           role,
-          voice: voiceStyle?.voice ?? 'id-ID-ArdiNeural',
+          voice,
           pitch: voiceStyle?.pitch,
           rate: voiceStyle?.rate,
         }),
         signal: controller.signal,
       });
-      window.clearTimeout(timeout);
       if (res.ok) {
         const buf = await res.arrayBuffer();
-        if (buf.byteLength > 256) return buf;
+        if (buf.byteLength > 256) {
+          if (ttsCache.size > 40) {
+            const firstKey = ttsCache.keys().next().value;
+            if (firstKey) ttsCache.delete(firstKey);
+          }
+          ttsCache.set(cacheKey, buf.slice(0));
+          return buf;
+        }
       }
     } catch {
-      // retry sekali jika cold-start gagal
+      // retry once on cold-start or transient abort
+    } finally {
+      window.clearTimeout(timeout);
     }
-    await new Promise((r) => setTimeout(r, 220));
+    await new Promise((r) => setTimeout(r, 200));
   }
   return null;
 }
@@ -192,7 +245,7 @@ async function revealTextOnly(
   onTextProgress?: (visible: string) => void,
   signal?: { cancelled: boolean }
 ): Promise<void> {
-  const totalMs = Math.max(950, estimateSpeechDurationMs(displayText, rate) * 0.85);
+  const totalMs = Math.max(850, Math.min(4800, estimateSpeechDurationMs(displayText, rate) * 0.72));
   const startMs = performance.now();
   await new Promise<void>((resolve) => {
     const step = () => {
@@ -216,13 +269,6 @@ async function revealTextOnly(
   });
 }
 
-/**
- * Putar suara manusia neural Indonesia di SEMUA perangkat (Android Chrome, iOS Safari, Desktop):
- * 1. Utamakan `AudioContext.decodeAudioData` → `AudioBufferSourceNode` → filter VHF ringan
- *    (paling andal di Android Chrome karena TIDAK memakai `createMediaElementSource` yang rawan senyap!).
- * 2. Fallback langsung ke `new Audio(blobUrl)` polos (tanpa `crossOrigin`) bila AudioContext terkunci.
- * 3. Watchdog timer ketat agar giliran bicara tidak pernah macet.
- */
 async function playNeuralIndonesianTts(
   spokenText: string,
   displayText: string,
@@ -230,21 +276,31 @@ async function playNeuralIndonesianTts(
   volume: number,
   voiceStyle?: SpeakOptions['voiceStyle'],
   onTextProgress?: (visible: string) => void,
+  onStatus?: SpeakOptions['onStatus'],
   signal?: { cancelled: boolean }
-): Promise<boolean> {
+): Promise<SpeechOutcome> {
+  onStatus?.('loading', 'Menyiapkan suara...');
   const buf = await fetchTtsArrayBuffer(spokenText, role, voiceStyle);
-  if (!buf || signal?.cancelled) return false;
+  if (signal?.cancelled) return { ok: false, reason: 'cancelled' };
+  if (!buf) {
+    onStatus?.('error', 'Server suara sibuk — teks tetap terkirim');
+    return { ok: false, reason: 'network' };
+  }
 
   const ctx = getRadioCtx();
   // Jalur 1: Web Audio Buffer (jernih, andal di Android Chrome + filter HT VHF!)
   if (ctx) {
     try {
       if (ctx.state === 'suspended') {
-        await ctx.resume().catch(() => {});
+        await Promise.race([
+          ctx.resume().catch(() => {}),
+          new Promise((r) => setTimeout(r, 300)),
+        ]);
       }
+      if (signal?.cancelled) return { ok: false, reason: 'cancelled' };
       if (ctx.state === 'running') {
         const audioBuffer = await ctx.decodeAudioData(buf.slice(0));
-        if (signal?.cancelled) return false;
+        if (signal?.cancelled) return { ok: false, reason: 'cancelled' };
 
         const src = ctx.createBufferSource();
         src.buffer = audioBuffer;
@@ -252,12 +308,12 @@ async function playNeuralIndonesianTts(
 
         const hp = ctx.createBiquadFilter();
         hp.type = 'highpass';
-        hp.frequency.value = 240;
+        hp.frequency.value = 220;
         const lp = ctx.createBiquadFilter();
         lp.type = 'lowpass';
-        lp.frequency.value = 4600;
+        lp.frequency.value = 4800;
         const gain = ctx.createGain();
-        gain.gain.value = Math.max(0.25, Math.min(1.35, volume));
+        gain.gain.value = Math.max(0.35, Math.min(1.4, volume));
 
         src.connect(hp);
         hp.connect(lp);
@@ -266,6 +322,7 @@ async function playNeuralIndonesianTts(
 
         const durationMs = Math.max(400, audioBuffer.duration * 1000);
         const startCtxTime = ctx.currentTime;
+        onStatus?.('playing');
         playRadioClick(role === 'mayday' ? 'mayday' : 'start');
 
         await new Promise<void>((resolve) => {
@@ -297,7 +354,8 @@ async function playNeuralIndonesianTts(
           src.start(0);
           currentRaf = window.requestAnimationFrame(tick);
         });
-        return true;
+        onStatus?.('idle');
+        return { ok: true };
       }
     } catch {
       // Lanjut ke jalur HTMLAudioElement polos
@@ -309,11 +367,12 @@ async function playNeuralIndonesianTts(
     const blob = new Blob([buf], { type: 'audio/mpeg' });
     const url = URL.createObjectURL(blob);
     const audio = new Audio(url);
-    audio.volume = Math.max(0.25, Math.min(1, volume));
+    audio.volume = Math.max(0.35, Math.min(1, volume));
     audio.preload = 'auto';
     currentAudio = audio;
 
     const maxWaitMs = Math.max(4000, estimateSpeechDurationMs(displayText, 0.9) + 2500);
+    let played = false;
     await new Promise<void>((resolve) => {
       let finished = false;
       const watchdog = window.setTimeout(() => finish(false), maxWaitMs);
@@ -341,47 +400,63 @@ async function playNeuralIndonesianTts(
         currentRaf = window.requestAnimationFrame(tick);
       };
       audio.onplaying = () => {
+        played = true;
+        onStatus?.('playing');
         currentRaf = window.requestAnimationFrame(tick);
       };
       audio.onended = () => finish(true);
       audio.onerror = () => finish(false);
       void audio.play().catch(() => finish(false));
     });
-    return true;
+    if (played) {
+      onStatus?.('idle');
+      return { ok: true };
+    }
+    onStatus?.('error', 'Sentuh layar / tombol suara untuk mengizinkan audio');
+    return { ok: false, reason: 'autoplay' };
   } catch {
-    return false;
+    onStatus?.('error', 'Audio browser tidak tersedia');
+    return { ok: false, reason: 'autoplay' };
   }
 }
 
-export async function speakRadioLineSynced(opts: SpeakOptions): Promise<void> {
+export async function speakRadioLineWithStatus(opts: SpeakOptions): Promise<SpeechOutcome> {
   const {
     displayText,
     role,
     enabled,
-    volume = 0.98,
+    volume = 1.0,
     rate = 0.95,
     voiceStyle,
     onTextProgress,
+    onStatus,
     signal,
   } = opts;
-  if (signal?.cancelled) return;
+  if (signal?.cancelled) return { ok: false, reason: 'cancelled' };
   stopRadioSpeech();
   const spokenText = cleanTextForSpeech(displayText);
   if (!enabled) {
     await revealTextOnly(displayText, rate, onTextProgress, signal);
-    return;
+    onStatus?.('idle');
+    return { ok: false, reason: 'muted' };
   }
-  const ok = await playNeuralIndonesianTts(
+  const outcome = await playNeuralIndonesianTts(
     spokenText,
     displayText,
     role,
     volume,
     voiceStyle,
     onTextProgress,
+    onStatus,
     signal
   );
-  if (ok || signal?.cancelled) return;
+  if (outcome.ok || outcome.reason === 'cancelled' || signal?.cancelled) return outcome;
   await revealTextOnly(displayText, rate, onTextProgress, signal);
+  return outcome;
+}
+
+export async function speakRadioLineSynced(opts: SpeakOptions): Promise<void> {
+  await speakRadioLineWithStatus(opts);
 }
 
 export async function speakRadioLine(
@@ -390,5 +465,5 @@ export async function speakRadioLine(
   enabled: boolean,
   volume = 0.95
 ): Promise<void> {
-  return speakRadioLineSynced({ displayText: rawText, role, enabled, volume });
+  await speakRadioLineWithStatus({ displayText: rawText, role, enabled, volume });
 }
